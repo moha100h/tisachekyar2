@@ -58,7 +58,10 @@ def money(n):
 
 def date(s):
     try:
-        y, m, d = map(int, norm(s).replace("-", "/").split("/"))
+        text = norm(s).replace("-", "/")
+        if not re.fullmatch(r"[0-9]{4}/[0-9]{1,2}/[0-9]{1,2}", text):
+            raise ValueError()
+        y, m, d = map(int, text.split("/"))
         if not 1200 <= y <= 1600:
             raise ValueError()
         return jd.date(y, m, d).strftime("%Y/%m/%d")
@@ -262,6 +265,8 @@ def rows(uid, f):
             + ")"
         )
         p.extend([norm(f["q"])] * 6)
+    if f.get("start") and f.get("end") and date(f["start"]) > date(f["end"]):
+        raise ValueError("ابتدای بازه نباید بعد از انتهای آن باشد.")
     for k, op in [("start", ">="), ("end", "<=")]:
         if f.get(k):
             q += " and due" + op + "?"
@@ -333,6 +338,8 @@ def backup(uid):
                     for x in c.execute("select * from " + table + " order by rowid")
                 ]
             raw = json.dumps(data, ensure_ascii=False).encode()
+            if len(raw) > 64000000:
+                raise ValueError("حجم داده متنی بیش از ظرفیت بازیابی است؛ پشتیبان کامل سرور تهیه کنید.")
             prior = archives(uid)
             if prior:
                 try:
