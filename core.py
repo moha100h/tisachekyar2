@@ -39,17 +39,20 @@ def stamp():
     return today() + now().strftime(" %H:%M")
 
 
+DIGITS = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩يك", "01234567890123456789یک")
+PERSIAN = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
+
 def norm(s):
     return (
         str(s)
         .strip()
-        .translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩يك", "01234567890123456789یک"))
+        .translate(DIGITS)
         .lower()
     )
 
 
 def fa(s):
-    return str(s).translate(str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹"))
+    return str(s).translate(PERSIAN)
 
 
 def money(n):
@@ -81,6 +84,11 @@ schedules = {"خاموش": 0, "ساعتی": 3600, "روزانه": 86400, "هفت
 periods = [7, 3, 1, 0]
 
 
+class Exact:
+    def __init__(self): self.value = 0
+    def step(self, value): self.value += value
+    def finalize(self): return str(self.value)
+
 @contextmanager
 def db(uid=None):
     if uid is not None and not re.fullmatch("[a-f0-9]{32}", uid):
@@ -89,19 +97,40 @@ def db(uid=None):
     c.row_factory = sqlite3.Row
     c.execute("pragma foreign_keys=on")
     c.execute("pragma journal_mode=wal")
+    c.create_aggregate("exact_sum", 1, Exact)
     c.create_function("norm", 1, norm)
     try:
-        if uid is None:
+        version = c.execute("pragma user_version").fetchone()[0]
+        if version == 23:
+            pass
+        elif uid is None:
             c.executescript("""create table if not exists users(id text primary key,email text unique not null,pw text,sub text unique,name text default '',ver integer default 0,chat integer unique,pair text unique,expiry int,mode text,schedule text default 'روزانه',last int default 0,alerts int default 1);
+   create table if not exists daily(uid text primary key references users(id) on delete cascade, at text not null, enabled integer default 1, archive integer default 0, reported text default '', delivered text default '');
+   create trigger if not exists clear_daily after update of chat on users when new.chat is null begin delete from daily where uid=old.id; end;
    create table if not exists onboarding(uid text primary key references users(id) on delete cascade);
    create table if not exists codes(email text, purpose text, token text,expires integer,tries int,primary key(email,purpose));
    create table if not exists limits(k text primary key,n integer,until int);
-   create table if not exists offsets(id int primary key,val int);""")
+   create table if not exists offsets(id int primary key,val int);pragma user_version=23;""")
         else:
             c.executescript("""create table if not exists submissions(key text primary key,cid text);create table if not exists pics(hash text primary key,original blob,preview blob);
    create table if not exists checks(id text primary key,kind text,owner text,medium text,num text,sayad text,amount integer check(amount>0),issued text,due text,person text,phone text,project text,note text,status text,recipient text,alerts text,pic text references pics(hash),history text,rev text);
    create unique index if not exists say on checks(sayad) where sayad!='';create index if not exists dueidx on checks(due);create index if not exists picidx on checks(pic);create index if not exists numidx on checks(num);
+   create index if not exists nextdue on checks(status,due);
+   create index if not exists personidx on checks(person);
+   create index if not exists projectidx on checks(project);
+   create index if not exists amountidx on checks(amount);
    create table if not exists sent(cid text references checks(id) on delete cascade,due text,period int,primary key(cid,due,period));""")
+            names = ('num','sayad','person','phone','project','recipient')
+            def text(prefix):
+                return "||char(31)||".join('norm('+prefix+field+')' for field in names)
+            c.executescript(f"""begin immediate;
+                create table if not exists lookup(cid text primary key references checks(id) on delete cascade, value text not null);
+                create trigger if not exists search_add after insert on checks begin
+                    insert or replace into lookup values(new.id,{text('new.')}); end;
+                create trigger if not exists search_edit after update on checks begin
+                    update lookup set value={text('new.')} where cid=new.id; end;
+                insert or ignore into lookup select id,{text('')} from checks;
+                pragma user_version=23; commit;""")
         with c:
             yield c
     finally:
@@ -249,7 +278,7 @@ def get(uid, cid):
         return one(c, "select * from checks where id=?", cid)
 
 
-def rows(uid, f):
+def rows(uid, f, page=None):
     q = "select * from checks where 1"
     p = []
     for k in ["id", "kind", "status", "person", "project", "recipient", "sayad", "num"]:
@@ -257,15 +286,8 @@ def rows(uid, f):
             q += " and " + k + "=?"
             p.append(norm(f[k]) if k in ["sayad", "num"] else f[k].strip())
     if norm(f.get("q", "")):
-        q += (
-            " and ("
-            + " or ".join(
-                "instr(norm(" + k + "),?)>0"
-                for k in ("num", "sayad", "person", "phone", "project", "recipient")
-            )
-            + ")"
-        )
-        p.extend([norm(f["q"])] * 6)
+        q += ' and id in (select cid from lookup where instr(value,?)>0)'
+        p.append(norm(f['q']))
     if f.get("start") and f.get("end") and date(f["start"]) > date(f["end"]):
         raise ValueError("ابتدای بازه نباید بعد از انتهای آن باشد.")
     for k, op in [("start", ">="), ("end", "<=")]:
@@ -289,6 +311,16 @@ def rows(uid, f):
             "far": "due desc",
             "issued": "issued desc",
         }.get(f.get("sort"), "due")
+        if page is not None:
+            c.execute('begin')
+            sums = c.execute(q.replace('select *', 'select kind,count(*),exact_sum(amount)')+' group by kind',p).fetchall()
+            count = sum(x[1] for x in sums)
+            totals = {x[0]:int(x[2]) for x in sums}
+            pages = max(1,(count+39)//40)
+            page = max(1,min(page,pages))
+            cols = 'id,kind,amount,person,project,num,sayad,status,due'
+            res = c.execute(q.replace('select *','select '+cols)+' order by '+order+',rowid desc limit 40 offset ?',p+[(page-1)*40]).fetchall()
+            return res,count,[totals.get(k,0) for k in kinds],page,pages
         res = c.execute(q + " order by " + order + ",rowid desc", p).fetchall()
     return res
 
@@ -329,7 +361,7 @@ def backup(uid):
     try:
         with (
             db(uid) as c,
-            zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z,
+            zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, compresslevel=5) as z,
         ):
             c.execute("begin")
             data = {"owner": uid, "v": 1}
@@ -389,6 +421,7 @@ def restore(uid, file):
                     raise ValueError()
             with db(uid) as c:
                 c.execute("begin immediate")
+                c.execute("delete from submissions")
                 c.execute("delete from checks")
                 c.execute("delete from pics")
                 for h in pics:
@@ -408,9 +441,28 @@ def restore(uid, file):
                             + ")",
                             x,
                         )
-                if one(c, "pragma integrity_check")[0] != "ok":
+                for table in ('checks','sent'):
+                    if one(c,'select count(*) from '+table)[0] != len(data[table]):
+                        raise ValueError()
+                if one(c,'pragma foreign_key_check') or one(c, "pragma integrity_check")[0] != "ok":
                     raise ValueError()
     except Exception as e:
         raise ValueError(
             "بازیابی انجام نشد؛ فایل، امضا، حساب و فضای دیسک را بررسی کنید."
         ) from e
+
+
+def daily_pref(uid):
+    with db() as c:
+        return one(c, 'select * from daily where uid=?',uid)
+
+
+def configure_daily(uid, chat, hour, enabled, archive=False):
+    hour=norm(hour)
+    if not re.fullmatch(r'(?:[01][0-9]|2[0-3]):[0-5][0-9]',hour):
+        raise ValueError('ساعت را به شکل ۰۸:۳۰ وارد کنید.')
+    with db() as c:
+        c.execute('begin immediate')
+        if not chat or not one(c,'select 1 from users where id=? and chat=?',uid,chat):
+            raise ValueError('ابتدا ربات را به حساب خود متصل کنید.')
+        c.execute('insert into daily(uid,at,enabled,archive) values(?,?,?,?) on conflict(uid) do update set at=excluded.at,enabled=excluded.enabled,archive=excluded.archive', (uid,hour,int(enabled),int(enabled and archive)))

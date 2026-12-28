@@ -7,7 +7,7 @@ buttons = [
     ["نزدیک سررسید", "سررسید گذشته"],
     ["جستجو", "جستجوی صیادی"],
     ["گزارش", "فاکتور PDF"],
-    ["قطع اتصال"],
+    ["گزارش روزانه", "قطع اتصال"],
 ]
 keyboard = {"keyboard": buttons, "resize_keyboard": True, "is_persistent": True}
 
@@ -64,7 +64,7 @@ def handle(update):
         if u and not cb:
             c.execute(
                 "update users set mode=? where chat=?",
-                (t if t in buttons[2] else None, chat),
+                (t if t in buttons[2] or t == "گزارش روزانه" else None, chat),
             )
     if not u:
         return tell(
@@ -107,10 +107,26 @@ def handle(update):
         )
     if t == "قطع اتصال":
         with db() as c:
-            c.execute("update users set chat=null,pair=null where id=?", (uid,))
+            c.execute("update users set chat=null,pair=null,mode=null where id=? and chat=?", (uid,chat))
         return tell(chat, "اتصال قطع شد.", {"remove_keyboard": True})
     if t.startswith("/start"):
         return tell(chat, "به چک‌یار تیسا خوش آمدید. یک گزینه انتخاب کنید.")
+    if t == 'گزارش روزانه':
+        d=daily_pref(uid)
+        state='فعال • '+fa(d['at']) if d and d['enabled'] else 'خاموش'
+        return tell(chat,'گزارش روزانه: '+state+'\nبرای فعال‌سازی یا تغییر ساعت، زمان تهران را مثل ۰۸:۳۰ بفرستید. برای لغو بنویسید «خاموش». ارسال پشتیبان فقط از تنظیمات پنل فعال می‌شود.')
+    if mode == 'گزارش روزانه' and t not in sum(buttons,[]):
+        d=daily_pref(uid)
+        if t=='خاموش':
+            configure_daily(uid,chat,d['at'] if d else '08:30',False)
+            return tell(chat,'گزارش و فایل روزانه خاموش شدند.')
+        try:
+            configure_daily(uid,chat,t,True,bool(d and d['archive']))
+        except ValueError as err:
+            with db() as c:
+                c.execute("update users set mode='گزارش روزانه' where id=? and chat=?",(uid,chat))
+            return tell(chat,str(err))
+        return tell(chat,'گزارش روزانه ساعت '+fa(norm(t))+' به وقت تهران فعال شد.')
     if t in buttons[2]:
         return tell(
             chat,
@@ -184,9 +200,64 @@ def poll():
             )
 
 
+def summary(uid, dt):
+    datekey=jal(dt)
+    end=jal(dt+jd.timedelta(days=7))
+    out=['چک‌یار تیسا | گزارش روزانه • '+fa(datekey),'چک‌های در انتظار وصول • مبالغ به ریال']
+    with db(uid) as c:
+        c.execute('begin')
+        for title,cond,args in [('سررسید گذشته','due<?',[datekey]),('امروز','due=?',[datekey]),('۷ روز آینده','due>? and due<=?',[datekey,end])]:
+            data={r[0]:r[1:] for r in c.execute('select kind,count(*),exact_sum(amount) from checks where status=? and '+cond+' group by kind',[statuses[0],*args])}
+            out.append('\n'+title)
+            for kind in kinds:
+                n,total=data.get(kind,(0,0))
+                out.append(f'{kind}: {fa(n)} چک • {money(int(total))}')
+    return '\n'.join(out)
+
+
+def report_tick(dt):
+    if not env('BOT_TOKEN'): return
+    day=jal(dt)
+    with db() as c:
+        jobs=c.execute('select uid,chat from daily join users on users.id=daily.uid where enabled=1 and chat is not null and at<=? and (reported!=? or (archive=1 and delivered!=?))',(dt.strftime('%H:%M'),day,day)).fetchall()
+    for uid,chat in jobs:
+        def valid(field):
+            with db() as c:
+                d=one(c,'select daily.* from daily join users on users.id=uid where uid=? and chat=? and enabled=1 and at<=?',uid,chat,dt.strftime('%H:%M'))
+            return d and d[field]!=day and (field=='reported' or d['archive'])
+        def mark(field):
+            with db() as c:
+                c.execute('update daily set '+field+'=? where uid=? and exists(select 1 from users where id=? and chat=?)',(day,uid,uid,chat))
+        try:
+            if valid('reported'):
+                text=summary(uid,dt)
+                if valid('reported'):
+                    tell(chat,text)
+                    mark('reported')
+            if valid('delivered'):
+                path=backup(uid)
+                if not valid('delivered'): continue
+                if path.stat().st_size>48_000_000:
+                    tell(chat,'حجم پشتیبان بیش از سقف ارسال تیساست. نسخه امروز را از تنظیمات پنل دریافت کنید.')
+                else:
+                    with path.open('rb') as stream:
+                        document(chat,'Tisa-'+day.replace('/','-')+'.zip',stream)
+                mark('delivered')
+        except Exception as exc:
+            log.error('Daily delivery failed: %s',type(exc).__name__)
+
+
+def daily_loop():
+    while True:
+        try: report_tick(now())
+        except Exception as exc: log.error('Daily scheduler: %s',type(exc).__name__)
+        time.sleep(20)
+
+
 def tick(task):
     with db() as c:
-        users = c.execute("select * from users").fetchall()
+        selector = "schedule!='خاموش'" if task=='backup' else 'chat is not null and alerts=1'
+        users = c.execute('select id,chat,alerts,schedule,last from users where '+selector).fetchall()
     for u in users:
         uid = u["id"]
         try:
@@ -230,6 +301,9 @@ def tick(task):
 
 if __name__ == "__main__":
     task = sys.argv[1]
+    if task=='alerts' and env('BOT_TOKEN'):
+        import threading
+        threading.Thread(target=daily_loop,daemon=True).start()
     while True:
         try:
             if task == "bot":

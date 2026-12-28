@@ -64,6 +64,7 @@ class Test(unittest.TestCase):
     def setUp(self):
         remote = patch('requests.post')
         self.addCleanup(remote.stop)
+        web._identity = (0,None)
         self.getme = remote.start()
         self.getme.return_value.json.return_value = {'result':dict(is_bot=True, username='FixtureTisaBot')}
         self.uid = c.ident()
@@ -150,6 +151,60 @@ class Test(unittest.TestCase):
         c.save(self.uid,seed(1))
         subprocess.run([sys.executable,'restore_cli.py',self.uid+'@example.org',str(path)],input='RESTORE\n',text=True,capture_output=True,check=True)
         self.assertEqual(len(c.rows(self.uid,{})),1)
+
+    def test_daily(self):
+        uid=self.uid
+        with c.db() as db: db.execute('update users set chat=328,alerts=0 where id=?',(uid,))
+        def msg(t):w.handle({'message':{'from':{'id':328},'chat':{'id':328,'type':'private'},'text':t}})
+        with patch.object(w,'tell'):
+            msg('گزارش روزانه'); msg('۲۵:۷۱'); assert not c.daily_pref(uid)
+            msg('۰۹:۴۵'); assert c.daily_pref(uid)['at']=='09:45'
+        post(self.client,'/daily',hour='09:45',enabled='on',archive='on')
+        c.save(uid,seed())
+        at=c.now().replace(hour=9,minute=45)
+        sent=[]
+        def doc(chat,name,data):sent.append(data.read())
+        with patch.object(w,'tell') as tell,patch.object(w,'document',side_effect=doc):
+            w.report_tick(at-timedelta(minutes=1));assert not tell.called
+            w.report_tick(at);w.report_tick(at);assert tell.call_count==1 and len(sent)==1
+            assert c.money(9000000000000001) in tell.call_args.args[1]
+            w.report_tick(at+timedelta(days=1,hours=2));assert len(sent)==2
+            msg('گزارش روزانه');msg('خاموش');assert not c.daily_pref(uid)['enabled']
+        c.restore(uid,io.BytesIO(sent[0]));assert len(c.rows(uid,{}))==1
+        post(self.client,'/unlink');assert not c.daily_pref(uid)
+
+    def test_daily_retry(self):
+        uid=self.uid
+        with c.db() as db: db.execute('update users set chat=329,alerts=0 where id=?',(uid,))
+        c.configure_daily(uid,329,'00:00',True,True)
+        with patch.object(w,'tell') as tell,patch.object(w,'document',side_effect=[RuntimeError(),True]) as docs:
+            w.report_tick(c.now());w.report_tick(c.now());w.report_tick(c.now())
+            assert tell.call_count==1 and docs.call_count==2
+        post(self.client,'/unlink')
+
+    def test_mail_html(self):
+        with web.app.app_context(),patch.dict(os.environ,SMTP_FROM='sample@example.org',SMTP_HOST='example.org',SMTP_PORT='587'),patch.object(web.smtplib,'SMTP') as smtp:
+            for mode,title in [('signup','تأیید حساب'),('forgot','بازیابی رمز')]:
+                web.sendmail('user@example.org','000019',mode)
+                mail=smtp.return_value.__enter__.return_value.send_message.call_args.args[0]
+                assert title in mail['Subject']
+                for part in ['html','plain']:
+                    content=mail.get_body(preferencelist=(part,)).get_content()
+                    assert title in content and '000019' in content and '۱۰ دقیقه' in content
+
+    def test_pages_lookup(self):
+        uid=self.uid
+        for i in range(41):c.save(uid,seed(i))
+        rs,count,totals,n,pages=c.rows(uid,{},2)
+        assert count==41 and len(rs)==1 and pages==2 and sum(totals)==41*9000000000000001
+        assert self.client.get('/?page=ledger&n=2').text.count('tr data-id=')==1
+        assert len(c.rows(uid,{'q':'سارا'}))==41
+        r=c.get(uid,rs[0]['id']);c.save(uid,dict(r,person='مينا'),r['id']);assert len(c.rows(uid,{'q':'مینا'}))==1
+        assert self.client.get('/practice').status_code==404
+        body=self.client.get('/check/new',headers={'X-Tisa-Fragment':'1'}).text
+        assert 'data-save=' in body and 'id="tour"' not in body and '<header>' not in body
+        assert 'تمرین' not in self.client.get('/').text
+        assert len(c.rows(uid,{}))==41
 
     def test_auth(self):
         a = web.app.test_client()

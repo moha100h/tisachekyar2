@@ -55,11 +55,11 @@ function explain(e) {
     : e.message;
 }
 async function page(url, opts) {
-  let res = await checked(url, opts);
+  let res = await checked(url, {...opts,headers:{...options.headers,"X-Tisa-Fragment":"1"}});
   return new DOMParser().parseFromString(await res.text(), "text/html");
 }
 function cancel() {
-  if (busy || (dirty && !confirm("تغییرات ذخیره نشده‌اند. پنجره بسته شود؟")))
+  if (busy || loading || (dirty && !confirm("تغییرات ذخیره نشده‌اند. پنجره بسته شود؟")))
     return;
   dirty = false;
   if (returnTo) {
@@ -73,6 +73,7 @@ popup.oncancel = (e) => {
   cancel();
 };
 popup.onclose = () => {
+  if (popup.open) return;
   popup.replaceChildren();
   if (previewURL) URL.revokeObjectURL(previewURL);
   returnTo = null;
@@ -167,20 +168,25 @@ async function refresh(url = location.href, partial = false) {
   area.setAttribute("aria-busy", "true");
   try {
     const doc = await page(url, { signal: controller.signal });
-    if (id !== serial) return false;
+    if (id !== serial || !area.isConnected) return false;
     const updated = $(selector, doc);
     if (!updated) throw Error("داده‌ها دریافت نشدند.");
     area.replaceWith(updated);
     if (partial) history.replaceState(null, "", url);
     return true;
   } catch (e) {
-    if (e.name !== "AbortError") {
-      if (partial && id === serial) area.replaceChildren();
+    if (id === serial && e.name !== "AbortError") {
+      if (partial) {
+        area.inert=false;
+        const note=document.createElement('p'); note.className='notice';
+        note.textContent=explain(e); area.replaceChildren(note);
+        return false;
+      }
       message(explain(e));
     }
     return false;
   } finally {
-    area.removeAttribute("aria-busy");
+    if(id === serial) area.removeAttribute("aria-busy");
   }
 }
 document.addEventListener("input", (e) => {
@@ -198,15 +204,14 @@ document.addEventListener("input", (e) => {
     $("#none").hidden = count > 0;
   }
   if (el.closest("#filters") && el.tagName === "INPUT") {
+    ++serial;
     controller?.abort();
     clearTimeout(delay);
-    if (
-      !["start", "end"].includes(el.name) ||
-      !el.value ||
-      el.value.length >= 10
-    )
-      delay = setTimeout(filter, 290);
-    else $("#results").replaceChildren();
+    const results = $('#results');
+    results.setAttribute('aria-busy','true');
+    results.inert=true;
+    if (el.isComposing) return;
+    delay = setTimeout(filter, ['start','end'].includes(el.name)?550:260);
   }
 });
 document.addEventListener("change", (e) => {
@@ -361,7 +366,7 @@ document.addEventListener("submit", async (e) => {
   }
 });
 window.addEventListener("pageshow", (e) => {
-  if (e.persisted) location.reload();
+  if (e.persisted && !dirty) location.reload();
 });
 if (sessionStorage.getItem("feedback")) {
   message(sessionStorage.getItem("feedback"));
@@ -375,6 +380,9 @@ window.addEventListener("storage", (event) => {
     !$("main .dash,main #results,main #lookup")
   )
     return;
+  if ($("#filters")) {
+    if (!popup.open && !busy) { if(!$("#results").hasAttribute("aria-busy")) refresh(location.href,true); return; }
+  }
   if (popup.open || busy) {
     pending = true;
     return;
@@ -382,7 +390,7 @@ window.addEventListener("storage", (event) => {
   refresh();
 });
 popup.addEventListener("close", () => {
-  if (pending && !busy) refresh();
+  if (pending && !busy) refresh(location.href,!!$("#filters"));
   pending = false;
 });
 
@@ -415,13 +423,15 @@ if ($('#tour')) {
     if (!tour.hasAttribute('data-auto')) return tour.close();
     saving = true;
     next.disabled = skip.disabled = prev.disabled = true;
+    const stop = new AbortController();
+    const timer = setTimeout(()=>stop.abort(),4000);
     try {
-      const r = await fetch('/tour/done',{...options,method:'POST',body:new URLSearchParams({csrf:$('input',tour).value})});
+      const r = await fetch('/tour/done',{...options,signal:stop.signal,method:'POST',body:new URLSearchParams({csrf:$('input',tour).value})});
       if(!r.ok || !(await r.json()).done) throw Error();
       tour.removeAttribute('data-auto'); tour.close();
     } catch {
-      $('#tourError').textContent = 'ذخیره نشد. اتصال را بررسی و دوباره تلاش کنید.';
-    } finally { saving = next.disabled = skip.disabled = prev.disabled = false; }
+      tour.close(); message('پایان آموزش ذخیره نشد. ممکن است در ورود بعدی دوباره نمایش داده شود.');
+    } finally { clearTimeout(timer); saving = next.disabled = skip.disabled = prev.disabled = false; }
   }
   $('#guide').onclick = () => { tour.showModal(); render(0); };
   prev.onclick = () => render(index-1);

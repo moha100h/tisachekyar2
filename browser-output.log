@@ -1,21 +1,23 @@
-[2026-12-28 08:59:15 +0000] [263] [INFO] Starting gunicorn 27.0.1
-[2026-12-28 08:59:15 +0000] [263] [INFO] Listening at: http://127.0.0.1:8724 (263)
-[2026-12-28 08:59:15 +0000] [263] [INFO] Using worker: sync
-[2026-12-28 08:59:15 +0000] [280] [INFO] Booting worker with pid: 280
-[2026-12-28 08:59:16 +0000] [282] [INFO] Booting worker with pid: 282
-[2026-12-28 08:59:16 +0000] [263] [INFO] Control socket listening at /workspace/.gunicorn/gunicorn.ctl
+[2026-12-28 09:52:13 +0000] [2924] [INFO] Starting gunicorn 27.0.1
+[2026-12-28 09:52:13 +0000] [2924] [INFO] Listening at: http://127.0.0.1:8724 (2924)
+[2026-12-28 09:52:13 +0000] [2924] [INFO] Using worker: sync
+[2026-12-28 09:52:13 +0000] [2954] [INFO] Booting worker with pid: 2954
+[2026-12-28 09:52:13 +0000] [2957] [INFO] Booting worker with pid: 2957
+[2026-12-28 09:52:14 +0000] [2924] [INFO] Control socket listening at /workspace/.gunicorn/gunicorn.ctl
 1280 PASS tour persistence, manual replay, skip and navigation
 1280 PASS add, validation, outside click, view, zoom, image download, status history, edit
+1280 PASS recovery after filter error and rapid typing
 1280 PASS print window
 1280 PASS six stats links, search, filters, sort, cancel, people, projects, report PDF
 1280 PASS settings, backup, delete, restore
 390 PASS tour persistence, manual replay, skip and navigation
 390 PASS add, validation, outside click, view, zoom, image download, status history, edit
+390 PASS recovery after filter error and rapid typing
 390 PASS print window
 390 PASS six stats links, search, filters, sort, cancel, people, projects, report PDF
 390 PASS settings, backup, delete, restore
-[2026-12-28 09:03:36 +0000] [263] [INFO] Handling signal: term
-[2026-12-28 09:03:36 +0000] [280] [INFO] Worker exiting (pid: 280)
-[2026-12-28 09:03:36 +0000] [282] [INFO] Worker exiting (pid: 282)
-[2026-12-28 09:03:37 +0000] [263] [INFO] Shutting down: Master
+[2026-12-28 09:56:34 +0000] [2924] [INFO] Handling signal: term
+[2026-12-28 09:56:34 +0000] [2954] [INFO] Worker exiting (pid: 2954)
+[2026-12-28 09:56:34 +0000] [2957] [INFO] Worker exiting (pid: 2957)
+[2026-12-28 09:56:35 +0000] [2924] [INFO] Shutting down: Master
 PASS password, login, logout, no JS exceptions
