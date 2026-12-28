@@ -1,0 +1,10 @@
+{% extends 'base.html' %}{% block body %}
+<div class="metrics">
+{% for title,value,ic,url in [('کل چک‌ها',total,'wallet','/?page=ledger'),('مجموع دریافتی',amounts[0],'arrow-down-left','/?kind=دریافتی'),('مجموع پرداختی',amounts[1],'arrow-up-right','/?kind=پرداختی')] %}
+<a href="{{url}}" class="metric"><div class="flex"><i>{{icon(ic)}}</i>{{title}}<span class="grow"></span>{{icon('chevron-left')}}</div><strong>{{money(value)}} <small>{{'چک' if loop.first else 'ریال'}}</small></strong></a>{% endfor %}</div>
+<div class="summary panel">{% for title,value,ic,url in [('نزدیک سررسید',soon,'clock-3','/?time=near'),('وصول‌شده',counts[1],'circle-check','/?status=وصول‌شده'),('برگشت‌خورده',counts[2],'circle-alert','/?status=برگشتی')] %}<a href="{{url}}"><i>{{icon(ic)}}</i><span>{{title}}</span><strong>{{money(value)}}</strong></a>{% endfor %}</div>
+<div class="dash"><section class="panel"><div class="sectionhead"><h2>{{icon('history')}} آخرین چک‌های ثبت‌شده</h2><a href="/?sort=latest">مشاهده همه {{icon('arrow-left')}}</a></div>{{ledger(recent,True)}}</section>
+<section class="panel calendar"><div class="sectionhead"><h2>{{icon('calendar-clock')}} سررسیدهای نزدیک</h2><a href="/?time=near" aria-label="همه سررسیدهای نزدیک">{{icon('arrow-left')}}</a></div>
+{% for r in near %}{% set d=days(r.due) %}<a data-popup href="/check/{{r.id}}" class="appointment"><time>{{fa(r.due[-2:])}}<small>{{pretty(r.due).split(' ')[1]}}</small></time><div><b>{{r.person}}</b><small>{{money(r.amount)}} ریال</small></div><span>{{'امروز' if d==0 else 'فردا' if d==1 else fa(d)+' روز دیگر'}}</span></a>{% else %}<div class="empty">تا هفت روز آینده سررسیدی ندارید.</div>{% endfor %}
+<a class="late" href="/?time=late">{{icon('circle-alert')}} {{fa(late)}} چک سررسید گذشته {{icon('chevron-left')}}</a></section></div>
+{% endblock %}

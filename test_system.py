@@ -1,0 +1,338 @@
+import os, tempfile, io, zipfile, unittest, re
+from unittest.mock import patch, Mock
+from pathlib import Path
+
+sandbox = tempfile.TemporaryDirectory()
+os.environ.update(
+    TISA_DATA=sandbox.name,
+    TISA_SECRET="only-used-by-tests",
+    BASE_URL="",
+    BOT_TOKEN="mock",
+    GOOGLE_ID="",
+    GOOGLE_SECRET="",
+    PREVIEW="0",
+)
+import app as web, core as c, worker as w
+from PIL import Image
+from pypdf import PdfReader
+from datetime import timedelta
+
+web.app.testing = True
+pw = "Test_password_72"
+
+
+def post(client, path, **f):
+    with client.session_transaction() as s:
+        csrf = s["csrf"]
+    result = client.post(path, data=dict(f, csrf=csrf))
+    result.request.close()
+    result.request.environ["wsgi.input"].close()
+    return result
+
+
+def seed(i=0, **kw):
+    d = dict(
+        num="000" + str(i),
+        sayad=str(1000000000000000 + i),
+        person="سارا راد",
+        phone="09121234567",
+        project="بهار",
+        status=c.statuses[0],
+        owner="مشتری",
+        medium="کاغذی",
+        kind=c.kinds[i % 2],
+        issued=c.today(),
+        due=c.today(),
+        amount="۹٬۰۰۰٬۰۰۰٬۰۰۰٬۰۰۰٬۰۰۱",
+        a7="1",
+        a3="1",
+        a1="1",
+        a0="1",
+    )
+    d.update(kw)
+    return d
+
+
+def photo():
+    im = Image.effect_noise((1200, 670), 20)
+    b = io.BytesIO()
+    im.save(b, "PNG")
+    return b.getvalue()
+
+
+class Test(unittest.TestCase):
+    def setUp(self):
+        self.uid = c.ident()
+        self.client = web.app.test_client()
+        with c.db() as db:
+            db.execute(
+                "insert into users(id,email) values(?,?)",
+                (self.uid, self.uid + "@example.org"),
+            )
+        with self.client.session_transaction() as s:
+            s.update(uid=self.uid, v=0, csrf="test")
+
+    def test_repeat_and_stale(self):
+        uid = self.uid
+        f = seed(submission=c.ident(), sayad="")
+        cid = c.save(uid, f)
+        assert c.save(uid, f) == cid and len(c.rows(uid, {})) == 1
+        r = c.get(uid, cid)
+        c.save(uid, dict(f, rev=r["rev"], amount="800"), cid)
+        with self.assertRaises(ValueError):
+            c.save(uid, dict(f, rev=r["rev"], amount="1000"), cid)
+        assert post(self.client, "/delete/" + cid, rev=r["rev"]).status_code == 409
+        assert c.get(uid, cid)["amount"] == 800
+
+    def test_order_and_legacy_history(self):
+        uid = self.uid
+        cid = c.save(uid, seed(1, amount="20", due=c.jal(c.now() + timedelta(days=3))))
+        c.save(uid, seed(2, amount="50"))
+        for sort, value in [
+            ("latest", 50),
+            ("low", 20),
+            ("high", 50),
+            ("far", 20),
+            ("", 50),
+        ]:
+            assert c.rows(uid, {"sort": sort})[0]["amount"] == value
+        with c.db(uid) as db:
+            db.execute(
+                "update checks set history=? where id=?",
+                (c.json.dumps([[c.stamp(), c.statuses[0], ""]]), cid),
+            )
+        assert self.client.get("/check/" + cid).status_code == 200
+        r = c.get(uid, cid)
+        post(
+            self.client,
+            "/check/" + cid + "/status",
+            rev=r["rev"],
+            status=c.statuses[2],
+            changed=c.today(),
+            reason="بررسی تاریخچه",
+        )
+        obj = c.get(uid, cid)
+        assert c.json.loads(obj["history"])[-1][3] == "بررسی تاریخچه"
+        assert obj["alerts"] == r["alerts"]
+
+    def test_auth(self):
+        a = web.app.test_client()
+        email = "tisa@example.org"
+        a.get("/signup")
+        for path in ["/signup", "/forgot"]:
+            with patch.object(web, "sendmail") as mail:
+                assert post(a, path, email=email).location == "/verify"
+                code = mail.call_args.args[1]
+            assert (
+                post(a, "/verify", code="xxxxxx", password=pw, confirm=pw).location
+                == "/verify"
+            )
+            new = pw + path
+            assert (
+                post(a, "/verify", code=code, password=new, confirm=new).location
+                == "/login"
+            )
+            a.get("/login")
+            assert post(a, "/login", email=email, password=new).location == "/"
+            if path == "/signup":
+                post(a, "/logout")
+                a.get("/login")
+        assert (
+            post(a, "/password", current=new, password=pw, confirm=pw).location
+            == "/login"
+        )
+        a.get("/login")
+        assert post(a, "/login", email=email, password=pw).location == "/"
+
+    def test_google_callback_mock(self):
+        a = web.app.test_client()
+        google = Mock()
+        google.authorize_access_token.return_value = {
+            "userinfo": dict(email="g@example.org", email_verified=True, sub="subject")
+        }
+        with patch.object(web, "google", google):
+            assert a.get("/google/callback").location == "/"
+            assert b"g@example.org" in a.get("/").data
+
+    def test_routes_status_search(self):
+        a = self.client
+        for path in ["/", "/check/new", "/settings"]:
+            assert a.get(path).status_code == 200
+        url = post(a, "/check/new", **seed()).location
+        cid = url.split("/")[-1]
+        assert a.get(url).status_code == a.get(url + "/edit").status_code == 200
+        for i, status in enumerate(c.statuses[1:]):
+            r = c.get(self.uid, cid)
+            f = seed(status=status, recipient="نوید", rev=r["rev"])
+            assert post(a, url + "/edit", **f).location == url
+        for k, v in [
+            ("num", "۰۰۰۰"),
+            ("sayad", seed()["sayad"]),
+            ("q", "سارا"),
+            ("q", "۰۹۱۲۱۲۳۴۵۶۷"),
+            ("project", "بهار"),
+            ("recipient", "نوید"),
+            ("start", c.today()),
+            ("end", c.today()),
+        ]:
+            assert cid.encode() in a.get("/", query_string={k: v}).data
+        assert cid.encode() not in a.get("/?q=other").data
+        r = c.get(self.uid, cid)
+        assert len(c.json.loads(r["history"])) == 5 and r["amount"] == 9000000000000001
+        assert post(a, "/delete/" + cid, rev=r["rev"]).status_code == 302 and not c.get(
+            self.uid, cid
+        )
+
+    def test_validate(self):
+        for kw in [
+            dict(amount="0"),
+            dict(issued="1402/12/30"),
+            dict(due="1300/02/01"),
+            dict(status="واگذارشده"),
+            dict(sayad="123"),
+        ]:
+            with self.assertRaises(ValueError):
+                c.save(self.uid, seed(**kw))
+        cid = c.save(self.uid, seed())
+        with self.assertRaises(ValueError):
+            c.save(self.uid, seed())
+        with self.assertRaises(ValueError):
+            c.save(self.uid, seed(rev="stale"), cid)
+        assert c.date("۱۳۹۹/۱۲/۳۰") == "1399/12/30"
+
+    def test_photo_and_separation(self):
+        a = self.client
+        b = photo()
+        url = post(a, "/check/new", **seed(), image=(io.BytesIO(b), "a.png")).location
+        cid = url.split("/")[-1]
+        p = "/photo/" + cid
+        prev = a.get(p).data
+        print("Original bytes, preview bytes:", len(b), len(prev))
+        assert (
+            len(prev) < len(b)
+            and Image.open(io.BytesIO(prev)).format == "WEBP"
+            and a.get(p + "?download=1").data == b
+        )
+        archive = c.backup(self.uid)
+        other = c.ident()
+        with c.db() as db:
+            db.execute(
+                "insert into users(id,email) values(?,?)", (other, "other@example.org")
+            )
+        with a.session_transaction() as s:
+            s["uid"] = other
+        for path in [
+            url,
+            p,
+            p + "?download=1",
+            url + "/edit",
+            "/archive/" + archive.name,
+        ]:
+            assert a.get(path).status_code == 404
+        assert cid.encode() not in a.get("/").data and not c.rows(other, {"id": cid})
+        with self.assertRaises(ValueError):
+            c.restore(other, archive)
+
+    def test_pdf(self):
+        cid = c.save(self.uid, seed(0, status=c.statuses[-1], recipient="رضا"))
+        for i in range(1, 36):
+            c.save(self.uid, seed(i, person="نیما", project="پاییز"))
+        for args in (
+            {"id": cid},
+            {"kind": "پرداختی"},
+            {"kind": "دریافتی"},
+            {"person": "سارا راد"},
+            {"recipient": "رضا"},
+            {"project": "پاییز"},
+            {},
+        ):
+            b = self.client.get("/invoice/pdf", query_string=args).data
+            doc = PdfReader(io.BytesIO(b))
+            assert all(len(p.extract_text().strip()) > 45 for p in doc.pages)
+            print("PDF", args.keys(), len(doc.pages))
+            if not args:
+                assert len(doc.pages) > 1
+                if os.getenv("TEST_OUT"):
+                    Path(os.getenv("TEST_OUT"), "many.pdf").write_bytes(b)
+
+    def test_bot(self):
+        a = self.client
+        r = post(a, "/pair")
+        token = re.search(r"/start ([\w-]+)", a.get(r.location).text)[1]
+        cid = c.save(self.uid, seed(), image=photo())
+        event = {"from": {"id": 91}, "chat": {"type": "private", "id": 91}}
+        with patch.object(w, "api") as api, patch.object(w.time, "sleep"):
+            for t in [
+                "/start " + token,
+                "دریافتی",
+                "جستجوی صیادی",
+                seed()["sayad"],
+                "گزارش",
+                "فاکتور PDF",
+            ]:
+                w.handle({"message": dict(event, text=t)})
+            assert c.user(self.uid)["chat"] == 91 and api.call_args.kwargs["files"][
+                "document"
+            ][1].startswith(b"%PDF")
+            for op in ["show", "pic", "pdf"]:
+                w.handle(
+                    {
+                        "callback_query": {
+                            "message": event,
+                            "from": event["from"],
+                            "id": "1",
+                            "data": op + ":" + cid,
+                        }
+                    }
+                )
+                if op != "show":
+                    assert api.call_args.args[0] == "sendDocument"
+            post(a, "/unlink")
+            assert not c.user(self.uid)["chat"]
+
+    def test_reminders(self):
+        with c.db() as db:
+            db.execute("update users set chat=81 where id=?", (self.uid,))
+        for i, d in enumerate([0, 1, 3, 7, 4]):
+            c.save(self.uid, seed(i, due=c.jal(c.now() + timedelta(days=d))))
+        with (
+            patch.object(w, "now", return_value=c.now().replace(hour=9)),
+            patch.object(w, "tell") as tell,
+            patch.object(w.time, "sleep"),
+        ):
+            w.tick("alerts")
+            w.tick("alerts")
+            assert tell.call_count == 4
+
+    def test_backup(self):
+        a = self.client
+        uid = self.uid
+        b = photo()
+        c.save(uid, seed(), image=b)
+        c.save(uid, seed(1), image=b)
+        post(a, "/settings", schedule="ساعتی", name="کاوه")
+        assert not c.user(uid)["alerts"]
+        w.tick("backup")
+        w.tick("backup")
+        assert len(c.archives(uid)) == 1
+        with c.db() as db:
+            db.execute("update users set last=last-3601 where id=?", (uid,))
+        w.tick("backup")
+        assert len(c.archives(uid)) == 2
+        archive = c.archives(uid)[0]
+        assert len(zipfile.ZipFile(archive).namelist()) == 3
+        c.save(uid, seed(2))
+        assert len(c.rows(uid, {})) == 3
+        with self.assertRaises(ValueError):
+            c.restore(uid, io.BytesIO(archive.read_bytes()[:-50]))
+        assert len(c.rows(uid, {})) == 3
+        post(
+            a, "/restore", agree="on", file=(io.BytesIO(archive.read_bytes()), "b.zip")
+        )
+        assert len(c.rows(uid, {})) == 2
+        with c.db(uid) as db:
+            assert c.one(db, "select original from pics")[0] == b
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
