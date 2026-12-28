@@ -14,11 +14,15 @@ grep -Fxq "TISA_SECRET=\"$(cat "$state/key")\"" "$state/tisa.env" || fail 'Key m
 url=$(sed -n 's/^BASE_URL="\(https:\/\/[A-Za-z0-9.-]*\)"$/\1/p' "$state/tisa.env")
 [[ -n $url ]] || fail 'Check BASE_URL.'
 host=${url#https://}
-cmp -s requirements.txt "$appdir/requirements.txt" || fail 'Unexpected dependencies; manual review required.'
+deps=0
+if ! cmp -s requirements.txt "$appdir/requirements.txt"; then
+ [[ $(sha256sum "$appdir/requirements.txt" | cut -d' ' -f1) == cbe61da5fb1a1c7fb4755b1aa351935d9c2677bcc1f2f8a0908726becf928d8c ]] || fail 'Unknown dependency set.'
+ deps=1
+fi
 units=(tisa tisa@alerts tisa@backup)
 if systemctl is-active --quiet tisa@bot; then units+=(tisa@bot); elif systemctl is-enabled --quiet tisa@bot; then fail 'Enabled bot is not running. Check it first.'; fi
 for unit in nginx "${units[@]}"; do systemctl is-active --quiet "$unit" || fail "Service not running: $unit"; done
-if [[ -f $appdir/.release ]] && [[ $(cat "$appdir/.release") == "$hash" ]]; then echo 'Already up to date: 2.5.0'; exit 0; fi
+if [[ -f $appdir/.release ]] && [[ $(cat "$appdir/.release") == "$hash" ]]; then echo 'Already up to date: 2.7.0'; exit 0; fi
 umask 077
 install -d -m 700 "$vault"
 stamp=$(date -u +%Y%m%dT%H%M%SZ)-$$
@@ -51,6 +55,12 @@ trap 'exit 1' INT TERM HUP
 printf '[1/4] Checking staged release\n'
 install -d -m 755 "$next"
 cp -a "$appdir/venv" "$next/"
+if (( deps )); then
+ umask 022
+ "$next/venv/bin/python" -m pip install --disable-pip-version-check --no-input -q -r requirements.txt
+ "$next/venv/bin/python" -m pip check
+ umask 077
+fi
 cp -a app.py core.py worker.py restore_cli.py templates static requirements.txt deploy/preflight.py "$next/"
 printf '%s\n' "$hash" >"$next/.release"
 (cd "$next" && runuser -u tisa -- env BASE_URL="$url" PYTHONDONTWRITEBYTECODE=1 "$next/venv/bin/python" preflight.py --offline)
@@ -80,5 +90,5 @@ done
 for unit in nginx "${units[@]}"; do systemctl is-active --quiet "$unit" || fail "Service check failed: $unit"; done
 committed=1
 rm -rf -- "$old"
-echo "TISA CHECKYAR 2.5.0 OK: $url"
+echo "TISA CHECKYAR 2.7.0 OK: $url"
 echo "Private offline backup: $snap/full.tar"

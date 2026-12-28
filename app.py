@@ -49,30 +49,183 @@ def token():
     return secrets.token_urlsafe(30)
 
 
-def login(u):
-    session.clear()
-    session.permanent = True
-    session.update(uid=u["id"], v=u["ver"], csrf=token())
-    return redirect("/")
+from fido2.server import Fido2Server
+from fido2.webauthn import PublicKeyCredentialRpEntity,PublicKeyCredentialUserEntity,AttestedCredentialData,UserVerificationRequirement
+from flask import jsonify
+from urllib.parse import urlsplit
 
 
+def prefs(uid):
+    with db() as c:return one(c,'select * from prefs where uid=?',uid) or dict(otp=0,idle=15)
+
+
+def otp_send(u,scope):
+    rate('otp26'+u['id'],6,900)
+    code=f'{secrets.randbelow(1000000):06d}'
+    with db() as c:c.execute('insert or replace into codes values(?,?,?,?,0)',(u['email'],scope,sign((scope+u['id']+code).encode()),int(time.time())+300))
+    try:sendmail(u['email'],code,'security')
+    except Exception:raise ValueError('ارسال کد ممکن نشد. تنظیمات ایمیل را بررسی کنید.')
+
+
+def otp_check(u,scope):
+    ok=False
+    with db() as c:
+        c.execute('begin immediate')
+        x=one(c,'select * from codes where email=? and purpose=?',u['email'],scope)
+        if x and x['tries']<5 and x['expires']>time.time():
+            ok=hmac.compare_digest(x['token'],sign((scope+u['id']+norm(request.form.get('otp',''))).encode()))
+            c.execute(('delete from codes' if ok else 'update codes set tries=tries+1')+' where email=? and purpose=?',(u['email'],scope))
+    if not ok:raise ValueError('کد نادرست یا منقضی است.')
+
+
+def login(u,verified=False):
+    uid=u['id']
+    if not verified and prefs(uid)['otp']:
+        session.clear();session.update(csrf=token(),challenge=[uid,u['ver']])
+        otp_send(u,'second');return redirect('/second')
+    sid=token();dev=request.user_agent.string[:140];now_s=int(time.time())
+    with db() as c:
+        c.execute('delete from sessions where seen<?',(now_s-43200,))
+        c.execute('insert into sessions values(?,?,?,?,?)',(sid,uid,dev,now_s,u['ver']))
+    known=request.cookies.get('tisaDevice','')
+    marker=sign(('known:'+uid+dev).encode())
+    session.clear();session.permanent=True
+    session.update(uid=uid,v=u['ver'],csrf=token(),sid=sid)
+    audit(uid,'ورود' if known==marker else 'ورود از مرورگر جدید',dev)
+    result=redirect('/')
+    if known!=marker:
+        result.set_cookie('tisaDevice',marker,max_age=7776000,httponly=True,secure=base.startswith('https:'),samesite='Lax')
+        if env('SMTP_HOST'):
+            try:sendmail(u['email'],stamp(),'device')
+            except Exception:audit(uid,'ارسال هشدار ورود ناموفق بود')
+    return result
+
+
+@app.route('/second',methods=['GET','POST'])
+def second():
+    if not session.get('challenge'):return redirect('/login')
+    uid,ver=session['challenge'];u=user(uid)
+    if not u or u['ver']!=ver:return redirect('/login')
+    if request.method=='POST':
+        try:otp_check(u,'second')
+        except ValueError as e:flash(str(e));return redirect('/second')
+        return login(u,True)
+    return render_template('second.html')
+
+
+def check_session():
+    uid=g.u['id'];sid=session.get('sid');ts=int(time.time())
+    with db() as c:
+        x=one(c,'select * from sessions where uid=? and sid=? and ver=?',uid,sid,g.u['ver'])
+        if not x or ts-x['seen']>=prefs(uid)['idle']*60:
+            c.execute('delete from sessions where sid=?',(sid,));session.clear();return False
+        if request.path!='/alive' and ts>x['seen']:c.execute('update sessions set seen=? where sid=?',(ts,sid))
+    return True
+
+
+@app.post('/alive')
+def alive():
+    with db() as c:c.execute('update sessions set seen=? where sid=?',(int(time.time()),session['sid']))
+    return {'ok':True}
+
+
+def require_identity():
+    u=g.u;rate('reauth'+u['id'],10,600)
+    if u['pw'] and checkpw(u['pw'],request.form.get('proof','')):return
+    if request.form.get('otp'):return otp_check(u,'confirm')
+    raise ValueError('رمز فعلی یا کد ایمیلی تأیید هویت لازم است.')
+
+
+@app.route('/security',methods=['GET','POST'])
+def security():
+    uid=g.u['id'];f=request.form;cfg=prefs(uid)
+    if request.method=='POST':
+        op=f.get('op');label={'grant':'مجوز بازگردانی ربات','save':'تغییر امنیت حساب','keys':'حذف کلیدهای ورود','all':'خروج از همه دستگاه‌ها','end':'قطع نشست','code':'ارسال کد تأیید'}.get(op)
+        if not label:abort(400)
+        if op=='code':otp_send(g.u,'confirm')
+        if op=='code' and ajax():return {'ok':True}
+        if op=='code':flash('کد پنج‌دقیقه‌ای به ایمیل شما ارسال شد.');return redirect('/security')
+        if op in ('save','keys','grant'):
+            if op=='save' and 'otp_on' in f and not cfg['otp']:otp_check(g.u,'confirm')
+            else:require_identity()
+        with db() as c:
+            if op=='save':
+                delay=f.get('idle');
+                if delay not in ('5','10','15','30','60'):abort(400)
+                c.execute('insert or replace into prefs values(?,?,?)',(uid,int('otp_on' in f),int(delay)))
+            if op=='keys':c.execute('delete from passkeys where uid=?',(uid,))
+            if op=='grant' and g.u['chat']:c.execute('insert or replace into grants values(?,?,?)',(uid,g.u['chat'],int(time.time())+180))
+            if op=='all':c.execute('update users set ver=ver+1 where id=?',(uid,))
+            if op=='end':c.execute('delete from sessions where uid=? and sid=?',(uid,f.get('target')))
+        audit(uid,label);flash(label+' انجام شد.')
+        if op=='all':session.clear();return redirect('/login')
+        return redirect('/security')
+    with db() as c:
+        devices=c.execute('select * from sessions where uid=? and ver=? and seen>? order by seen desc',(uid,g.u['ver'],int(time.time())-cfg['idle']*60)).fetchall()
+        events=c.execute('select * from events where uid=? order by rowid desc limit 60',(uid,)).fetchall()
+        count=one(c,'select count(*) from passkeys where uid=?',uid)[0]
+    return render_template('security.html',page='security',devices=devices,events=events,cfg=cfg,count=count)
+
+
+@app.post('/credential/<op>')
+def credential(op):
+    if op not in ('create','get','finish'):abort(404)
+    origin=base or request.host_url.rstrip('/')
+    if not base and urlsplit(origin).hostname not in ('localhost','127.0.0.1'):raise ValueError('دامنه HTTPS لازم است.')
+    server=Fido2Server(PublicKeyCredentialRpEntity(id=urlsplit(origin).hostname,name='Tisa Checkyar'),verify_origin=lambda x:x==origin)
+    rate('passkey:'+str(request.headers.get('X-Real-IP',request.remote_addr)),40,600)
+    if op!='finish':
+        if op=='create':
+            if not g.u:abort(403)
+            require_identity();u=g.u
+        else:
+            if g.u:abort(403)
+            with db() as c:u=one(c,'select * from users where email=?',emailof(request.form.get('email','')))
+        if not u:raise ValueError('کلید ورود پیدا نشد.')
+        with db() as c:creds=[AttestedCredentialData(r[0]) for r in c.execute('select cred from passkeys where uid=?',(u['id'],))]
+        options=dict(credentials=creds,user_verification=UserVerificationRequirement.REQUIRED)
+        if op=='create':
+            opts,state=server.register_begin(PublicKeyCredentialUserEntity(id=u['id'].encode(),name=u['email'],display_name=u['email']),**options)
+        else:
+            if not creds:raise ValueError('کلید ورود ثبت نشده است.')
+            opts,state=server.authenticate_begin(**options)
+        k=token();session['webauthn']=[k,op,u['id'],u['ver'],state]
+        with db() as c:
+            c.execute('delete from challenges where until<?',(int(time.time()),));c.execute('insert into challenges values(?,?)',(k,int(time.time())+120))
+        return jsonify(dict(opts))
+    if 'webauthn' not in session:abort(403)
+    k,kind,uid,ver,state=session.pop('webauthn');u=user(uid)
+    with db() as c:
+        if not c.execute('delete from challenges where k=? and until>?',(k,int(time.time()))).rowcount or ver!=u['ver']:abort(403)
+        creds=[AttestedCredentialData(r[0]) for r in c.execute('select cred from passkeys where uid=?',(uid,))]
+    try:
+        state['user_verification']=UserVerificationRequirement.REQUIRED
+        data=json.loads(request.form['data'])
+        if kind=='create':
+            if not g.u or uid!=g.u['id']:abort(403)
+            new=server.register_complete(state,data).credential_data
+            with db() as c:c.execute('insert into passkeys values(?,?)',(uid,bytes(new)))
+            audit(uid,'ثبت کلید ورود');return {'next':'/security'}
+        server.authenticate_complete(state,creds,data)
+    except (ValueError,KeyError,TypeError,sqlite3.Error):raise ValueError('کلید معتبر نیست.')
+    return login(u)
 @app.before_request
 def before():
-    if request.endpoint == "static":
+    if request.endpoint in ("static","sw"):
         return
     session.setdefault("csrf", token())
     g.u = user(session["uid"]) if "uid" in session else None
-    if g.u and session.get("v") != g.u["ver"]:
+    if g.u and (session.get("v") != g.u["ver"] or not check_session()):
         session.clear()
         return redirect("/login")
     if request.method == "POST":
         if request.path != "/restore":
-            request.max_content_length = 13 * 1024**2
+            request.max_content_length = 74 * 1024**2 if request.endpoint=="edit" else 13 * 1024**2
         if not hmac.compare_digest(
             session["csrf"].encode(), request.form.get("csrf", "").encode()
         ):
             abort(400)
-    if not g.u and request.endpoint not in ["auth", "oauth", "callback"]:
+    if not g.u and request.endpoint not in ["auth", "oauth", "callback","credential","second"]:
         return redirect("/login")
 
 
@@ -130,9 +283,13 @@ def sendmail(email, code, mode="signup"):
     msg["To"] = email
     msg["From"] = os.environ["SMTP_FROM"]
     purpose = "بازیابی رمز عبور" if mode == "forgot" else "تأیید حساب کاربری"
+    if mode=="security": purpose="تأیید هویت"
     msg["Subject"] = purpose + " | چک‌یار تیسا"
-    msg.set_content(f"چک‌یار تیسا • {purpose}\nکد یک‌بارمصرف: {code}\nاعتبار: ۱۰ دقیقه. کد را در اختیار کسی نگذارید. اگر درخواست نداده‌اید، پیام را نادیده بگیرید.")
-    msg.add_alternative(render_template('security_email.html', purpose=purpose, code=code), subtype='html')
+    expiry="۵" if mode=="security" else "۱۰"
+    msg.set_content(f"چک‌یار تیسا • {purpose}\nکد یک‌بارمصرف: {code}\nاعتبار: {expiry} دقیقه. کد را در اختیار کسی نگذارید. اگر درخواست نداده‌اید، پیام را نادیده بگیرید.")
+    msg.add_alternative(render_template('security_email.html', purpose=purpose, code=code,expiry=expiry), subtype='html')
+    if mode=='device':
+        msg.clear_content();msg.replace_header('Subject','ورود جدید به تیسا');msg.set_content('ورود از مرورگر جدید در '+code+'؛ اگر شما نبودید از بخش امنیت، همه نشست‌ها را ببندید و رمز خود را عوض کنید.')
     port = int(env("SMTP_PORT", "587"))
     ctx = ssl.create_default_context()
     with (
@@ -306,7 +463,8 @@ def callback():
 @app.post("/logout")
 def logout():
     with db() as c:
-        c.execute("update users set ver=ver+1 where id=?", (g.u["id"],))
+        c.execute("delete from sessions where sid=?", (session.get("sid"),))
+    audit(g.u["id"],"خروج از دستگاه")
     session.clear()
     return redirect("/login")
 
@@ -350,7 +508,7 @@ def index():
         k: v
         for k, v in request.args.items()
         if k
-        in "kind status q time num sayad person project recipient start end id sort".split()
+        in "kind status q time num sayad person project recipient start end id sort star".split()
         and v
     }
     if page == "home":
@@ -421,6 +579,7 @@ def quick(cid):
         for period in r["alerts"].split(","):
             r["a" + period] = "1"
         save(g.u["id"], r, cid)
+        audit(g.u["id"],"تغییر وضعیت",cid)
         return {"id": cid} if ajax() else redirect("/check/" + cid)
     return render_template("status.html", r=r)
 
@@ -441,9 +600,13 @@ def find(cid):
 @app.route("/check/<cid>/edit", methods=["GET", "POST"])
 def edit(cid):
     r = dict(find(cid)) if cid else {}
+    if not cid and request.args.get('clone'):
+        r=dict(find(request.args['clone']))
+        r.update(id='',num='',sayad='',pic=None,rev='',recipient='',status=statuses[0])
     if request.method == "POST":
         file = request.files.get("image")
-        saved = save(g.u["id"], request.form, cid, file.read() if file else None)
+        saved = save(g.u["id"], request.form, cid, file.read() if file else None,extra=[x.read() for x in request.files.getlist('extra') if x],drop=request.form.getlist('drop'))
+        audit(g.u['id'],'ویرایش چک' if cid else 'ثبت چک',saved)
         return {"id": saved} if ajax() else redirect("/check/" + saved)
     with db(g.u["id"]) as c:
         suggestions = {
@@ -469,12 +632,8 @@ def detail(cid):
 
 @app.post("/delete/<cid>")
 def delete(cid):
-    with db(g.u["id"]) as c:
-        if not c.execute(
-            "delete from checks where id=? and rev=?", (cid, request.form.get("rev"))
-        ).rowcount:
-            abort(409)
-        clean(c)
+    if not to_trash(g.u['id'],cid,request.form.get('rev')):abort(409)
+    audit(g.u['id'],'انتقال به زباله‌دان',cid)
     return {"ok": True} if ajax() else redirect("/")
 
 
@@ -489,6 +648,8 @@ def image(cid):
             + " from pics join checks on hash=pic where id=?",
             cid,
         )
+        if request.args.get('extra'):
+            r=one(c,'select '+('original' if dl else 'preview')+' from pics p join files f on f.hash=p.hash join checks on id=f.cid where f.cid=? and f.hash=?',cid,request.args['extra'])
     if not r:
         abort(404)
     ext = Image.open(io.BytesIO(r[0])).format.lower() if dl else "webp"
@@ -610,6 +771,7 @@ def change():
             (pw, g.u["id"], g.u["ver"]),
         )
         c.execute("delete from codes where email=?", (g.u["email"],))
+    audit(g.u['id'],'تغییر رمز')
     session.clear()
     return redirect("/login")
 
@@ -625,6 +787,7 @@ def pair():
             (digest(key.encode()), int(time.time()) + 300, g.u["id"]),
         )
     session["tg_code"] = key
+    audit(g.u["id"],"صدور کد اتصال تلگرام")
     return redirect("/settings#telegram")
 
 
@@ -639,7 +802,9 @@ def unlink():
 
 @app.post("/backup")
 def make():
-    return send_file(backup(g.u["id"]), as_attachment=True)
+    archive=backup(g.u["id"])
+    audit(g.u["id"],"ساخت پشتیبان")
+    return send_file(archive, as_attachment=True)
 
 
 @app.get("/archive/<name>")
@@ -649,6 +814,7 @@ def download(name):
         or not (home / name).is_file()
     ):
         abort(404)
+    audit(g.u["id"],"دانلود پشتیبان")
     return send_file(home / name, as_attachment=True)
 
 
@@ -656,6 +822,153 @@ def download(name):
 def recover():
     if "file" not in request.files or not request.form.get("agree"):
         abort(400)
+    require_identity()
     restore(g.u["id"], request.files["file"].stream, protect=True)
+    audit(g.u["id"],"بازگردانی دفتر")
     flash("اطلاعات چک‌ها بازیابی شد.")
     return redirect("/settings")
+
+
+def attached(cid):
+    with db(g.u['id']) as c:return [x[0] for x in c.execute('select hash from files where cid=?',(cid,))]
+
+
+def saved_filters():
+    with db(g.u['id']) as c:return list(c.execute('select * from filters order by name'))
+
+
+def starred(cid):
+    with db(g.u['id']) as c:return bool(one(c,'select 1 from stars where cid=?',cid))
+
+
+@app.context_processor
+def security_context():
+    return dict(attached=attached,starred=starred,saved_filters=saved_filters,idle=prefs(g.u['id'])['idle'] if getattr(g,'u',None) else 0)
+
+
+@app.route('/bin',methods=['GET','POST'])
+def trash():
+    uid=g.u['id']
+    if request.method=='POST':
+        cid=request.form['cid']
+        if request.form.get('purge'):
+            require_identity()
+            with db(uid) as c:sweep(c,cid)
+            audit(uid,'حذف دائمی',cid)
+        else:
+            undo(uid,cid);audit(uid,'بازیابی چک',cid)
+        flash('عملیات انجام شد.');return redirect('/bin')
+    with db(uid) as c:
+        sweep(c);data=[(json.loads(x['payload'])['row'],30-(int(time.time())-x['ts'])//86400) for x in c.execute('select * from trash order by ts desc')]
+    return render_template('bin.html',page='trash',data=data)
+
+
+@app.post('/mark/<cid>')
+def mark(cid):
+    find(cid)
+    with db(g.u['id']) as c:
+        if request.form.get('on')=='1':c.execute('insert or ignore into stars values(?)',(cid,))
+        else:c.execute('delete from stars where cid=?',(cid,))
+    return {'ok':True}
+
+
+@app.post('/filters')
+def filters():
+    from urllib.parse import urlencode
+    name=request.form.get('label','').strip()[:48]
+    if not name:abort(400)
+    value=urlencode({k:v[:160] for k,v in request.form.items() if k in 'q time kind status num sayad person recipient project sort star start end'.split() and v})
+    with db(g.u['id']) as c:
+        if request.form.get('remove'):c.execute('delete from filters where name=?',(name,))
+        else:c.execute('insert or replace into filters values(?,?)',(name,value))
+    return {'ok':True}
+
+
+@app.get('/alerts')
+def notifications():
+    return render_template('alerts.html',page='alerts',active_alerts=reminders(g.u['id']))
+
+
+columns=dict(num='شماره چک',sayad='شناسه صیادی',person='طرف حساب',amount='مبلغ (ریال)',issued='صدور',due='سررسید',kind='نوع',owner='مالک',medium='قالب',phone='موبایل',project='پروژه',status='وضعیت',recipient='گیرنده',note='توضیحات')
+
+
+@app.get('/excel')
+def excel():
+    from openpyxl import Workbook
+    from openpyxl.styles import Font,PatternFill,Alignment
+    from openpyxl.utils import get_column_letter
+    wb=Workbook();ws=wb.active;ws.title='چک‌یار تیسا';ws.sheet_view.rightToLeft=True;ws.freeze_panes='A2'
+    for i,label in enumerate(columns.values(),1):
+        cell=ws.cell(1,i,label);cell.font=Font(name='Vazirmatn',bold=True,color='FFD78A');cell.fill=PatternFill('solid',fgColor='191A1E');ws.column_dimensions[get_column_letter(i)].width=24
+    ws.row_dimensions[1].height=32
+    for j,r in enumerate([] if 'template' in request.args else rows(g.u['id'],request.args),2):
+        for i,key in enumerate(columns,1):
+            cell=ws.cell(j,i);v=r[key];cell.font=Font(name='Vazirmatn');cell.alignment=Alignment(horizontal='right')
+            if key=='amount' and v<10**15:cell.value=v;cell.number_format='#,##0'
+            else:cell.value=str(labels.get(v,v) if key=='status' else v);cell.data_type='s';cell.number_format='@'
+    ws.auto_filter.ref=ws.dimensions;out=io.BytesIO();wb.save(out);out.seek(0);audit(g.u['id'],'دریافت اکسل')
+    return send_file(out,as_attachment=True,download_name='Tisa.xlsx')
+
+
+def read_sheet(file):
+    from openpyxl import load_workbook
+    with zipfile.ZipFile(file) as z:
+        if len(z.infolist())>120 or sum(x.file_size for x in z.infolist())>12*1024**2:raise ValueError()
+    file.seek(0);book=load_workbook(file,read_only=True,keep_links=False)
+    try:
+        it=book.active.iter_rows(max_col=len(columns),max_row=502)
+        if [x.value for x in next(it)]!=list(columns.values()):raise ValueError()
+        records=[]
+        for row in it:
+            if all(x.value is None for x in row):continue
+            if any(x.data_type=='f' for x in row):raise ValueError()
+            if row[1].value and not isinstance(row[1].value,str):raise ValueError()
+            if isinstance(row[3].value,(int,float)) and row[3].value>=10**15:raise ValueError()
+            records.append({k:str(x.value if x.value is not None else '').strip() for k,x in zip(columns,row)})
+        return records
+    finally:book.close()
+
+
+@app.route('/batch',methods=['GET','POST'])
+def batch():
+    uid=g.u['id']
+    if request.method=='GET':return render_template('batch.html',page='batch',columns=columns)
+    if request.files.get('excel'):
+        try:records=read_sheet(request.files['excel'].stream)
+        except Exception:raise ValueError('از الگوی تیسا بدون فرمول استفاده کنید. صیادی و اعداد طولانی را متن قرار دهید.')
+    else:records=json.loads(request.form.get('items','[]'))
+    if not isinstance(records,list) or not 1<=len(records)<=500:raise ValueError('بین یک تا ۵۰۰ چک وارد کنید.')
+    key=request.form.get('key','')
+    if not re.fullmatch('[a-f0-9]{32}',key):abort(400)
+    with db(uid) as c:
+        c.execute('begin immediate')
+        if not c.execute('insert or ignore into batches values(?)',(key,)).rowcount:raise ValueError('این فرم قبلاً ثبت شده است.')
+        for i,row in enumerate(records,1):
+            if not isinstance(row,dict):abort(400)
+            f={k:str(row.get(k,'')) for k in columns};f.update(a7=1,a3=1,a1=1,a0=1)
+            for k,v in dict(kind=kinds[0],medium='کاغذی',owner='خودم',status=statuses[0]).items():f[k]=f[k] or v
+            f['status']={v:k for k,v in labels.items()}.get(f['status'],f['status'])
+            try:save(uid,f,conn=c)
+            except ValueError as e:raise ValueError('ردیف '+fa(i)+' • '+str(e))
+    audit(uid,'ثبت گروهی',str(len(records)));return {'ok':True,'count':len(records)}
+
+
+@app.get('/sw.js')
+def sw():return send_file(root/'static/sw.js',mimetype='application/javascript')
+
+
+@app.route('/push',methods=['GET','POST'])
+def push():
+    if request.method=='GET':return {'key':push_key()[1]}
+    f=request.form;uid=g.u['id'];sid=session['sid']
+    with db() as c:
+        if f.get('remove'):c.execute('delete from pushes where uid=? and sid=?',(uid,sid))
+        else:
+            sub=json.loads(f['sub']);endpoint=sub['endpoint'];u=urlsplit(endpoint)
+            if not (u.scheme=='https' and u.netloc==u.hostname and (u.hostname in ['fcm.googleapis.com','web.push.apple.com','updates.push.services.mozilla.com'] or u.hostname.endswith('.notify.windows.com')) and len(endpoint)<2048 and sub.get('keys',{}).get('auth') and sub['keys'].get('p256dh')):raise ValueError('سرویس اعلان مرورگر پشتیبانی نمی‌شود.')
+            c.execute('insert or replace into pushes values(?,?,?,?)',(endpoint,uid,json.dumps(sub),sid))
+    return {'ok':True}
+
+@app.get('/lock')
+def lock():
+    return logout()

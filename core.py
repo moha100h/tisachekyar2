@@ -1,4 +1,5 @@
-import zlib
+import zlib, pyzipper
+from contextlib import nullcontext
 import os, sqlite3, uuid, json, hashlib, hmac, zipfile, io, time, re
 from pathlib import Path
 from datetime import datetime
@@ -102,7 +103,9 @@ def db(uid=None):
     c.create_function("norm", 1, norm)
     try:
         version = c.execute("pragma user_version").fetchone()[0]
-        if version == (25 if uid is None else 23):
+        if version == 26:
+            pass
+        elif version == (25 if uid is None else 23):
             pass
         elif uid is None:
             c.executescript("""create table if not exists users(id text primary key,email text unique not null,pw text,sub text unique,name text default '',ver integer default 0,chat integer unique,pair text unique,expiry int,mode text,schedule text default 'روزانه',last int default 0,alerts int default 1);
@@ -137,6 +140,32 @@ def db(uid=None):
                     update lookup set value={text('new.')} where cid=new.id; end;
                 insert or ignore into lookup select id,{text('')} from checks;
                 pragma user_version=23; commit;""")
+        if version != 26:
+            if uid is None:
+                c.executescript("""begin immediate;
+                create table if not exists sessions(sid text primary key,uid text,dev text,seen int,ver int);
+                create index if not exists sess_owner on sessions(uid);
+                create table if not exists prefs(uid text primary key,otp int default 0, idle int default 15);
+                create table if not exists events(uid text,ts text,action text,info text);
+                create index if not exists event_owner on events(uid);
+                create table if not exists passkeys(uid text,cred blob unique);
+                create table if not exists grants(uid text primary key,chat int,until int);
+                create trigger if not exists drop_grant after update of chat,ver on users begin delete from grants where uid=old.id; end;
+                create table if not exists pushes(endpoint text primary key,uid text,sub text,sid text);
+                create table if not exists notified(uid text,day text,primary key(uid,day));
+                create trigger if not exists drop_push after delete on sessions begin delete from pushes where sid=old.sid; end;
+                create trigger if not exists reset_push after update of ver on users begin delete from pushes where uid=old.id; end;
+                create table if not exists config(k text primary key,v blob);
+                create table if not exists challenges(k text primary key,until int);
+                pragma user_version=26; commit;""")
+            else:
+                c.executescript("""begin immediate;
+                create table if not exists trash(id text primary key,ts int,payload text);
+                create table if not exists files(cid text,hash text,primary key(cid,hash));
+                create table if not exists stars(cid text primary key);
+                create table if not exists filters(name text primary key,value text);
+                create table if not exists batches(k text primary key);
+                pragma user_version=26; commit;""")
         with c:
             yield c
     finally:
@@ -178,7 +207,7 @@ def photo(b):
         )
 
 
-def save(uid, f, cid=None, image=None):
+def save(uid, f, cid=None, image=None, extra=(), drop=(), conn=None):
     r = {}
     for k, opts in dict(
         kind=kinds,
@@ -219,8 +248,8 @@ def save(uid, f, cid=None, image=None):
     if r["issued"] > r["due"]:
         raise ValueError("سررسید قبل از صدور است.")
     preview = photo(image) if image else None
-    with db(uid) as c:
-        c.execute("begin immediate")
+    with (nullcontext(conn) if conn else db(uid)) as c:
+        if not conn: c.execute("begin immediate")
         if not cid and f.get("submission"):
             key = f["submission"]
             if not re.fullmatch("[a-f0-9]{32}", key):
@@ -271,12 +300,23 @@ def save(uid, f, cid=None, image=None):
             )
         except sqlite3.IntegrityError:
             raise ValueError("شناسه صیادی تکراری است.")
-        clean(c)
+        for hsh in drop:
+            c.execute('delete from files where cid=? and hash=?',(r['id'],hsh))
+        for b in extra:
+            key=digest(b)
+            if key==r['pic']: continue
+            c.execute('insert or ignore into pics values(?,?,?)',(key,b,photo(b)))
+            c.execute('insert or ignore into files values(?,?)',(r['id'],key))
+        c.execute('delete from files where cid=? and hash=?',(r['id'],r['pic']))
+        if one(c,'select count(*) from files where cid=?',r['id'])[0]>5: raise ValueError('حداکثر پنج تصویر تکمیلی مجاز است.')
+        if not conn: clean(c)
         return r["id"]
 
 
 def clean(c):
-    c.execute("delete from pics where not exists(select 1 from checks where pic=hash)")
+    c.execute("""delete from pics where not exists(select 1 from checks where pic=pics.hash)
+            and not exists(select 1 from files where files.hash=pics.hash)
+            and not exists(select 1 from trash where json_extract(payload,'$.row.pic')=pics.hash)""")
 
 
 def get(uid, cid):
@@ -286,6 +326,7 @@ def get(uid, cid):
 
 def rows(uid, f, page=None, size=40):
     q = "select * from checks where 1"
+    if f.get("star"): q+=" and id in (select cid from stars)"
     p = []
     for k in ["id", "kind", "status", "person", "project", "recipient", "sayad", "num"]:
         if f.get(k):
@@ -375,17 +416,28 @@ def backup(uid, notify=True):
     return path
 
 
+def archive_zip(uid,file,write=False):
+    z=pyzipper.AESZipFile(file,'w' if write else 'r',compression=pyzipper.ZIP_DEFLATED,compresslevel=9)
+    z.setpassword(sign(('archive-v26:'+uid).encode()).encode())
+    if write: z.setencryption(pyzipper.WZ_AES,nbits=256)
+    return z
+
+
+def image_keys(data):
+    return {r['pic'] for r in data['checks'] if r['pic']} | {r['hash'] for r in data.get('files',[])} | {json.loads(r['payload'])['row']['pic'] for r in data.get('trash',[])} - {None}
+
+
 def build_zip(uid):
     tmp = home / (ident() + ".tmp")
     dest = home / (uid + "-" + str(time.time_ns()) + ".zip")
     try:
         with (
             db(uid) as c,
-            zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z,
+            archive_zip(uid,tmp,True) as z,
         ):
             c.execute("begin")
             data = {"owner": uid, "v": 1}
-            for table in ["checks", "sent"]:
+            for table in ["checks", "sent", "files", "trash", "stars", "filters"]:
                 data[table] = [
                     dict(x)
                     for x in c.execute("select * from " + table + " order by rowid")
@@ -394,15 +446,15 @@ def build_zip(uid):
             for row in data['checks']:
                 row.pop('rev', None)
             raw = json.dumps(data, ensure_ascii=False, separators=(',',':')).encode()
-            expected = {row['pic'] for row in data['checks'] if row['pic']}
+            expected = image_keys(data)
             if len(raw) > 64000000:
                 raise ValueError("حجم داده متنی بیش از ظرفیت بازیابی است؛ پشتیبان کامل سرور تهیه کنید.")
             prior = archives(uid)
             if prior:
                 try:
-                    with zipfile.ZipFile(prior[0]) as prev:
+                    with archive_zip(uid,prior[0]) as prev:
                         if (
-                            prev.read("signature") == sign(raw).encode()
+                            prev.getinfo("data.json").flag_bits & 1 and prev.read("signature") == sign(raw).encode()
                             and prev.read('data.json') == raw
                             and sorted(prev.namelist()) == sorted(['data.json','signature',*expected])
                             and all(digest(prev.read(h)) == h for h in expected)
@@ -411,7 +463,7 @@ def build_zip(uid):
                             for path in archives(uid)[12:]:
                                 path.unlink(missing_ok=True)
                             return dest
-                except (OSError, KeyError, zipfile.BadZipFile, RuntimeError, EOFError, zlib.error):
+                except (OSError, KeyError, pyzipper.BadZipFile, zipfile.BadZipFile, RuntimeError, EOFError, zlib.error):
                     pass
             z.writestr("data.json", raw)
             z.writestr("signature", sign(raw))
@@ -431,7 +483,7 @@ def build_zip(uid):
 
 def restore(uid, file, protect=False, chat=None):
     try:
-        with zipfile.ZipFile(file) as z:
+        with archive_zip(uid,file) as z:
             if (
                 z.getinfo("data.json").file_size > 64000000
                 or z.getinfo("signature").file_size != 64
@@ -443,7 +495,7 @@ def restore(uid, file, protect=False, chat=None):
             data = json.loads(raw)
             if data["owner"] != uid or data["v"] != 1:
                 raise ValueError()
-            pics = set(x["pic"] for x in data["checks"] if x["pic"])
+            pics = image_keys(data)
             if sorted(z.namelist()) != sorted(["signature", "data.json", *pics]):
                 raise ValueError()
             for h in pics:
@@ -458,12 +510,13 @@ def restore(uid, file, protect=False, chat=None):
                     raise ValueError()
                 c.execute("delete from submissions")
                 c.execute("delete from checks")
+                for t in ("files","trash","stars","filters"): c.execute("delete from "+t)
                 c.execute("delete from pics")
                 for h in pics:
                     b = z.read(h)
                     c.execute("insert into pics values(?,?,?)", (h, b, photo(b)))
-                for table in ["checks", "sent"]:
-                    for x in data[table]:
+                for table in ["checks", "sent", "files", "trash", "stars", "filters"]:
+                    for x in data.get(table,[]):
                         if table == "checks":
                             x["rev"] = ident()
                         c.execute(
@@ -476,6 +529,7 @@ def restore(uid, file, protect=False, chat=None):
                             + ")",
                             x,
                         )
+                sweep(c)
                 for table in ('checks','sent'):
                     if one(c,'select count(*) from '+table)[0] != len(data[table]):
                         raise ValueError()
@@ -501,3 +555,63 @@ def configure_daily(uid, chat, hour, enabled, archive=False):
         if not chat or not one(c,'select 1 from users where id=? and chat=?',uid,chat):
             raise ValueError('ابتدا ربات را به حساب خود متصل کنید.')
         c.execute('insert into daily(uid,at,enabled,archive) values(?,?,?,?) on conflict(uid) do update set at=excluded.at,enabled=excluded.enabled,archive=excluded.archive', (uid,hour,int(enabled),int(enabled and archive)))
+
+
+def audit(uid,event,info=''):
+    with db() as d:
+        d.execute('insert into events values(?,?,?,?)',(uid,stamp(),event,info[:160]))
+        d.execute('delete from events where uid=? and rowid not in (select rowid from events where uid=? order by rowid desc limit 500)',(uid,uid))
+
+
+def sweep(c,cid=None):
+    where,args=('ts<=?',(int(time.time())-2592000,)) if cid is None else ('id=?',(cid,))
+    if not one(c,'select 1 from trash where '+where,*args):return
+    for t in ('files','stars','submissions'):
+        c.execute('delete from '+t+' where cid in(select id from trash where '+where+')',args)
+    c.execute('delete from trash where '+where,args)
+    clean(c)
+
+
+def to_trash(uid,cid,rev):
+    with db(uid) as c:
+        c.execute('begin immediate')
+        r=one(c,'select * from checks where id=? and rev=?',cid,rev)
+        if not r:return False
+        data=dict(row=dict(r),sent=[list(x) for x in c.execute('select * from sent where cid=?',(cid,))])
+        c.execute('insert into trash values(?,?,?)',(cid,int(time.time()),json.dumps(data,ensure_ascii=False)))
+        c.execute('delete from checks where id=?',(cid,))
+    return True
+
+
+def undo(uid,cid):
+    with db(uid) as c:
+        c.execute('begin immediate');sweep(c)
+        x=one(c,'select payload from trash where id=?',cid)
+        if not x: raise ValueError('این چک دیگر قابل بازیابی نیست.')
+        data=json.loads(x[0]);r=data['row'];r['rev']=ident()
+        try:c.execute('insert into checks('+','.join(r)+') values('+','.join(':'+k for k in r)+')',r)
+        except sqlite3.IntegrityError:raise ValueError('شماره صیادی قبلاً ثبت شده است. ابتدا تداخل را رفع کنید.')
+        c.executemany('insert into sent values(?,?,?)',data['sent'])
+        c.execute('delete from trash where id=?',(cid,))
+
+
+def reminders(uid):
+    result=[]
+    with db(uid) as c:
+        for r in c.execute('select id,num,due,person,alerts from checks where status=? and due<=? order by due desc',(statuses[0],jal(now()+jd.timedelta(days=7)))):
+            n=days(r['due'])
+            if n<0 or str(n) in r['alerts'].split(','):result.append((r,n))
+    return result
+
+
+def push_key():
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.hazmat.primitives import serialization as ser
+    import base64
+    with db() as c:
+        c.execute('begin immediate');entry=one(c,"select v from config where k='vapid'")
+        if entry:key=ser.load_pem_private_key(entry[0],None)
+        else:
+            key=ec.generate_private_key(ec.SECP256R1());c.execute("insert into config values('vapid',?)",(key.private_bytes(ser.Encoding.PEM,ser.PrivateFormat.PKCS8,ser.NoEncryption()),))
+    enc=lambda x:base64.urlsafe_b64encode(x).rstrip(b'=').decode()
+    return enc(key.private_numbers().private_value.to_bytes(32,'big')),enc(key.public_key().public_bytes(ser.Encoding.X962,ser.PublicFormat.UncompressedPoint))

@@ -19,6 +19,7 @@ class Vault(unittest.TestCase):
         apply=self.menu(self.tap(k))[0][1]['callback_data']
         self.assertIsNone(w.recall(c.ident(),779,'apply',apply.split(':')[-1]))
         self.assertEqual(len(c.rows(uid,{})),2)
+        with c.db() as d:d.execute('insert into grants values(?,?,?)',(uid,779,int(c.time.time())+180))
         self.assertIn('بازگردانی شد',self.tap(apply)['text'])
         self.assertEqual(len(c.rows(uid,{})),1)
         self.assertIn('منقضی',self.tap(apply)['text'])
@@ -27,6 +28,7 @@ class Vault(unittest.TestCase):
         c.save(self.uid,seed(1));path=c.backup(self.uid)
         def cmd():return self.menu(self.tap(self.menu(self.tap('vault:list'))[0][0]['callback_data']))[0]
         x,y=cmd();self.assertIn('لغو',self.tap(x['callback_data'])['text']);self.assertIn('منقضی',self.tap(y['callback_data'])['text'])
+        with c.db() as d:d.execute('insert into grants values(?,?,?)',(self.uid,779,int(c.time.time())+180))
         x,y=cmd();path.write_bytes(b'broken');self.assertIn('کامل نشد',self.tap(y['callback_data'])['text']);self.assertEqual(len(c.rows(self.uid,{})),1)
     def test_queue(self):
         uid=self.uid
@@ -43,7 +45,8 @@ class Vault(unittest.TestCase):
         w.drain();self.api.assert_not_called()
     def test_panel(self):
         uid=self.uid;a=web.app.test_client()
-        with a.session_transaction() as s:s.update(uid=uid,v=0,csrf='x')
+        with a.session_transaction() as s:s.update(uid=uid,v=0,csrf='x',sid=uid)
+        with c.db() as d:d.execute('insert into sessions values(?,?,?,?,?)',(uid,uid,'test',int(c.time.time()),0))
         post(a,'/delivery');self.assertFalse(c.zip_enabled(uid));c.backup(uid);w.drain();self.api.assert_not_called()
         post(a,'/delivery',send='on');self.assertTrue(c.zip_enabled(uid));r=post(a,'/backup');self.assertEqual(r.status_code,200);r.close();w.drain();self.assertEqual(self.api.call_args.args[0],'sendDocument')
     def test_upgrade(self):

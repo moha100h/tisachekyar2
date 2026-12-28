@@ -4,7 +4,7 @@ from pathlib import Path
 os.chdir(Path(__file__).resolve().parent)
 assert os.geteuid()!=0
 subprocess.run(['bash','update.sh','--check'],check=True)
-for mode in ('normal','bad-assets','bad-key','no-bot'):
+for mode in ('normal','bad-assets','bad-key','no-bot','legacy'):
  with tempfile.TemporaryDirectory() as td:
     root=Path(td)
     a=root/'opt/tisa';d=root/'var/lib/tisa';e=root/'etc/tisa';u=root/'etc/systemd/system';n=root/'etc/nginx/sites-available'
@@ -12,6 +12,8 @@ for mode in ('normal','bad-assets','bad-key','no-bot'):
     (a/'venv/bin/python').symlink_to(sys.executable)
     for f in ('core.py','app.py'): (a/f).write_text('# old')
     shutil.copy('requirements.txt',a)
+    if mode=='legacy':
+        (a/'requirements.txt').write_text(Path('requirements.txt').read_text().split('pyzipper==')[0])
     (e/'key').write_text('key' if mode!='bad-key' else 'other')
     (e/'tisa.env').write_text(f'TISA_SECRET="key"\nTISA_DATA="{d}"\nBASE_URL="https://example.org"\n')
     (n/'tisa').write_text('nginx')
@@ -26,6 +28,8 @@ for mode in ('normal','bad-assets','bad-key','no-bot'):
     sh=Path('deploy/upgrade.sh').read_text()
     for folder in ['/etc','/var','/opt']: sh=sh.replace('='+folder,'='+td+folder)
     sh=sh.replace(' -C / ',' -C / ').replace(' etc/systemd/system/',f' {td[1:]}/etc/systemd/system/').replace('runuser -u tisa -- ','')
+    if mode=='legacy':
+        sh=sh.replace('"$next/venv/bin/python" -m pip install','echo mock-install > "$ROOT/deps"; true').replace('"$next/venv/bin/python" -m pip check','true')
     mock='''set -Eeuo pipefail
 hash=fixture
 fail(){ echo "$*"; exit 1; }
@@ -46,7 +50,8 @@ curl(){
 }
 '''.replace('cat "$appdir/static/${!#TEMP}"','local page=${!#}; cat "$appdir/static/${page##*/}"')
     def run(): return subprocess.run(['bash','-c',mock+sh],env=dict(os.environ,ROOT=td,MODE=mode),text=True,capture_output=True)
-    r=run();good=mode in ('normal','no-bot')
+    r=run();good=mode in ('normal','no-bot','legacy')
+    if mode=='legacy':assert (root/'deps').exists(),r.stderr
     assert (r.returncode==0)==good,r.stdout+r.stderr
     assert before==fingerprint() and not (root/'stopped').exists()
     assert (a/'app.py').read_text()==(Path('app.py').read_text() if good else '# old')

@@ -12,6 +12,6 @@
 {% elif k=='reports' %}<div class="mockPaper"><b>{{icon('printer')}} چک‌یار تیسا <em>PDF</em></b><div>جمع (ریال) <bdi>۲۴٬۵۰۰٬۰۰۰</bdi></div></div>
 {% elif k=='telegram' %}<div class="mockPaper"><b>{{icon('send')}} ربات تلگرام <em>متصل</em></b><div>گزارش روزانه <bdi>۰۸:۳۰</bdi></div></div>
 {% elif k=='restore' %}<div class="mockPaper"><b>{{icon('history')}} بازگردانی <em>ZIP</em></b><div>{{icon('rotate-ccw')}} انتخاب نسخه <bdi>۱۴۰۵/۱۰/۰۷</bdi></div></div>
-{% endif %}
+{% else %}{% set a={'privacy':['eye','نمایش مبلغ','— — —','مخفی'],'botadd':['send','ثبت چک در تلگرام','مرور نهایی','تأیید ثبت'],'batch':['files','ثبت گروهی','الگوی اکسل','XLSX'],'secure':['user-round','امنیت حساب','قفل خودکار','۱۵ دقیقه'],'trash':['trash-2','زباله‌دان','۲۹ روز مانده','بازگردانی'],'app':['bell','اعلان گوشی','یادآوری موعد','فعال'],'tools':['list-filter','فیلترهای من','چک‌های مهم','نشان‌شده'],'extra':['image-up','پشت چک و رسیدها','تصویر اصلی','۵ پیوست']}[k] %}<div class="mockPaper"><b>{{icon(a[0])}} {{a[1]}}</b><div>{{a[2]}} <em>{{a[3]}}</em></div></div>{% endif %}
 </div>
 {% endmacro %}
