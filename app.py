@@ -86,6 +86,8 @@ def headers(r):
             "Content-Security-Policy": "default-src 'self'; img-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; object-src 'none'",
         }
     )
+    if request.endpoint == 'static' and r.status_code in (200,304):
+        r.headers['Cache-Control'] = 'public, max-age=604800' if request.path.endswith('.ttf') else 'public, max-age=0, must-revalidate'
     if r.mimetype == "application/pdf":
         r.headers["Content-Security-Policy"] = "frame-ancestors 'none'"
     return r
@@ -98,7 +100,7 @@ def fail(e):
     flash(str(e))
     return redirect(
         "/settings"
-        if request.path in ["/settings", "/restore", "/password", "/pair", "/unlink"]
+        if request.path in ["/settings", "/restore", "/password", "/pair", "/unlink", "/daily"]
         else "/login"
         if not g.u
         else "/"
@@ -123,14 +125,14 @@ def rate(key, n, period):
         raise ValueError("درخواست زیاد است؛ کمی بعد دوباره تلاش کنید.")
 
 
-def sendmail(email, code):
+def sendmail(email, code, mode="signup"):
     msg = EmailMessage()
     msg["To"] = email
     msg["From"] = os.environ["SMTP_FROM"]
-    msg["Subject"] = "کد تأیید چک‌یار تیسا"
-    msg.set_content(
-        f"کد یک‌بارمصرف شما: {code}\nاعتبار: ۱۰ دقیقه. این کد را به کسی ندهید."
-    )
+    purpose = "بازیابی رمز عبور" if mode == "forgot" else "تأیید حساب کاربری"
+    msg["Subject"] = purpose + " | چک‌یار تیسا"
+    msg.set_content(f"چک‌یار تیسا • {purpose}\nکد یک‌بارمصرف: {code}\nاعتبار: ۱۰ دقیقه. کد را در اختیار کسی نگذارید. اگر درخواست نداده‌اید، پیام را نادیده بگیرید.")
+    msg.add_alternative(render_template('security_email.html', purpose=purpose, code=code), subtype='html')
     port = int(env("SMTP_PORT", "587"))
     ctx = ssl.create_default_context()
     with (
@@ -236,7 +238,7 @@ def auth(mode):
                 ),
             )
         try:
-            sendmail(email, code)
+            sendmail(email, code, mode)
         except Exception:
             raise ValueError("ارسال ایمیل انجام نشد؛ تنظیمات SMTP را بررسی کنید.")
     return redirect("/verify")
@@ -344,7 +346,10 @@ def index():
             show_tour = bool(one(c, "select 1 from onboarding where uid=?", uid))
         with db(uid) as c:
             c.execute("begin")
-            allrows = c.execute("select kind,amount,status,due from checks").fetchall()
+            start,end = today(),jal(now()+jd.timedelta(days=7))
+            stats = c.execute("select kind,status,count(*),exact_sum(amount) from checks group by kind,status").fetchall()
+            late = one(c,"select count(*) from checks where status=? and due<?",statuses[0],start)[0]
+            soon = one(c,"select count(*) from checks where status=? and due between ? and ?",statuses[0],start,end)[0]
             recent = c.execute(
                 "select * from checks order by rowid desc limit 6"
             ).fetchall()
@@ -352,24 +357,21 @@ def index():
                 "select * from checks where status=? and due between ? and ? order by due,rowid desc limit 6",
                 (statuses[0], today(), jal(now() + jd.timedelta(days=7))),
             ).fetchall()
-        offsets = [days(x["due"]) for x in allrows if x["status"] == statuses[0]]
         return render_template(
             "index.html",
             page=page,
             show_tour=show_tour, recent=recent,
             near=near,
-            total=len(allrows),
-            late=sum(d < 0 for d in offsets),
-            soon=sum(0 <= d <= 7 for d in offsets),
-            counts=[sum(x["status"] == v for x in allrows) for v in statuses],
-            amounts=[
-                sum(x["amount"] for x in allrows if x["kind"] == v) for v in kinds
-            ],
+            total=sum(x[2] for x in stats), late=late, soon=soon,
+            counts=[sum(x[2] for x in stats if x[1]==v) for v in statuses],
+            amounts=[sum(int(x[3]) for x in stats if x[0]==v) for v in kinds],
         )
     if page in ["people", "projects"]:
         key = "person" if page == "people" else "project"
         groups = {}
-        for x in rows(uid, {"sort": "latest"}):
+        with db(uid) as c:
+            entries = c.execute('select person,project,phone,kind,amount from checks order by rowid desc').fetchall()
+        for x in entries:
             if not x[key]:
                 continue
             a = groups.setdefault(
@@ -382,13 +384,13 @@ def index():
         return render_template("directory.html", page=page, groups=groups, key=key)
     if page not in ("ledger", "reports"):
         abort(404)
-    rs = rows(uid, f)
+    rs,count,totals,n,pages = rows(uid,f,request.args.get("n",1,type=int))
     return render_template(
         "ledger.html",
         page=page,
         rs=rs,
         f=f,
-        totals=[sum(r["amount"] for r in rs if r["kind"] == k) for k in kinds],
+        totals=totals, count=count, n=n, pages=pages,
     )
 
 
@@ -503,7 +505,11 @@ def tour_done():
     return {"done": True}
 
 
+_identity = (0, None)
 def bot_name():
+    global _identity
+    if _identity[0] > time.monotonic():
+        return _identity[1]
     import requests
     if not env("BOT_TOKEN"):
         return None
@@ -512,9 +518,11 @@ def bot_name():
                           timeout=(2, 3), allow_redirects=False)
         info = r.json()["result"]
         if r.ok and info.get("is_bot") and re.fullmatch(r"[A-Za-z0-9_]{5,32}", info["username"]):
+            _identity = (time.monotonic()+120, info["username"])
             return info["username"]
     except (requests.RequestException, KeyError, ValueError, TypeError, AttributeError):
         pass
+    _identity = (time.monotonic()+30, None)
     return None
 
 
@@ -555,7 +563,15 @@ def settings():
     code = session.pop("tg_code", "")
     if g.u["chat"] or not g.u["pair"] or g.u["expiry"] <= time.time() or digest(code.encode()) != g.u["pair"]:
         code = ""
-    return render_template("settings.html", files=files, page="settings", handle=bot_name(), code=code)
+    return render_template("settings.html", files=files, page="settings", handle=bot_name(), code=code, daily=daily_pref(uid))
+
+
+@app.post('/daily')
+def daily_settings():
+    f=request.form
+    configure_daily(g.u['id'],g.u['chat'],f.get('hour',''),'enabled' in f,'archive' in f)
+    flash('برنامه روزانه تلگرام ذخیره شد.')
+    return redirect('/settings#daily')
 
 
 @app.post("/password")
@@ -615,6 +631,7 @@ def download(name):
 def recover():
     if "file" not in request.files or not request.form.get("agree"):
         abort(400)
+    backup(g.u["id"])
     restore(g.u["id"], request.files["file"].stream)
     flash("اطلاعات چک‌ها بازیابی شد.")
     return redirect("/settings")
