@@ -538,6 +538,19 @@ def bot_name():
     return None
 
 
+@app.get('/help')
+def help_center():
+    return render_template('help.html', page='help')
+
+
+@app.post('/delivery')
+def delivery():
+    with db() as c:
+        c.execute('delete from mute_zip where uid=?' if 'send' in request.form else 'insert or ignore into mute_zip values(?)',(g.u['id'],))
+    flash('تنظیم ارسال نسخه‌های پشتیبان ذخیره شد.')
+    return redirect('/settings#delivery')
+
+
 @app.route("/settings", methods=["GET", "POST"])
 def settings():
     uid = g.u["id"]
@@ -575,7 +588,7 @@ def settings():
     code = session.pop("tg_code", "")
     if g.u["chat"] or not g.u["pair"] or g.u["expiry"] <= time.time() or digest(code.encode()) != g.u["pair"]:
         code = ""
-    return render_template("settings.html", files=files, page="settings", handle=bot_name(), code=code, daily=daily_pref(uid))
+    return render_template("settings.html", files=files, zip_enabled=zip_enabled(uid), page="settings", handle=bot_name(), code=code, daily=daily_pref(uid))
 
 
 @app.post('/daily')
@@ -643,7 +656,6 @@ def download(name):
 def recover():
     if "file" not in request.files or not request.form.get("agree"):
         abort(400)
-    backup(g.u["id"])
-    restore(g.u["id"], request.files["file"].stream)
+    restore(g.u["id"], request.files["file"].stream, protect=True)
     flash("اطلاعات چک‌ها بازیابی شد.")
     return redirect("/settings")

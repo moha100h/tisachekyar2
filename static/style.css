@@ -1484,9 +1484,6 @@ aside .brand {
 #tour{width:min(430px,92vw);border-radius:24px;padding:0}
 .ticket{background:#1b1c1f url(wave.svg) center/cover;color:var(--gold);padding:20px 26px 28px;font-weight:bold}
 #stepCount{font-size:13px;color:#fff}
-#stepArt>div{width:164px;height:78px;background:#f8dfaa;transform:rotate(-5deg);margin:23px auto 6px;border-radius:11px;box-shadow:-7px 7px 0 #fff4;display:flex;align-items:center;justify-content:space-evenly;color:#222}
-#stepArt svg{width:33px;height:33px}
-#stepArt span{height:32px;width:75px;border-block:3px solid #b69556;background:linear-gradient(#b69556,#b69556) right center/60% 3px no-repeat}
 .tourbody{padding:23px}.tourbody p{font-size:15px;color:#55565a;line-height:2;min-height:120px;margin:8px 0 19px}
 #progress{display:flex;gap:6px;margin-bottom:18px}#progress i{height:4px;flex:1;background:#ececf0;border-radius:5px}#progress .filled{background:#c4933b}
 #tourError{color:#a52332}.tourbody button{padding-inline:14px;min-height:45px}.tourbody .flex{gap:5px}#forward{min-width:95px}
@@ -1542,3 +1539,20 @@ html{scroll-padding-bottom:104px;scroll-padding-top:78px}
     .shown #drawer.animated{transition:transform .36s cubic-bezier(.2,.78,.22,1),visibility 0s}
   }
 }
+/* Illustrated guide */
+.manual{max-width:900px;margin:0 auto 40px;background:white;border:1px solid var(--line);border-radius:20px;overflow:hidden}
+.manualTop{display:flex;align-items:center;justify-content:space-between;gap:10px;background:#191a1e url(wave.svg) center/cover;color:white;padding:26px}
+.manualTop p{margin:5px 0 0;font-size:14px;color:#dedee3}.manualTop h2{color:white}.manualTop button{white-space:nowrap}
+.manual details{border-top:1px solid #ececf0}.manual summary{display:flex;gap:14px;align-items:center;cursor:pointer;font-weight:bold;padding:18px 24px;list-style:none;font-size:15px}
+.manual summary::-webkit-details-marker{display:none}.manual summary svg:first-child{color:#92661d}.manual summary svg:last-child{margin-inline-start:auto;width:17px}
+.manual details[open] summary svg:last-child{transform:rotate(-90deg)}.manual summary:hover,.manual details[open] summary{background:#fffbf3}
+.chapter{display:grid;grid-template-columns: minmax(280px,39%) 1fr;gap:20px;padding:20px 24px;align-items:center}
+.chapter ol{padding-right:21px;margin:0 0 12px;font-size:14px;line-height:2}.chapter li+li{margin-top:6px}.chapter a{color:#805818;font-weight:bold;display:inline-flex;align-items:center;gap:8px}
+.lessonArt{display:flex;align-items:center;justify-content:center;gap:10px;min-height:158px;font-size:13px;font-weight:400;line-height:1.7;color:white;background:#202126 url(wave.svg) center/cover;border-radius:14px;pointer-events:none}
+.lessonArt svg{width:18px;height:18px;flex:none}.lessonArt b,.mockPaper>div,.transitionRow,.lessonArt em{display:flex;align-items:center;gap:6px}.lessonArt b{font-size:13px}
+.little,.mockPaper{background:#fff;color:#22232a;border-radius:12px;box-shadow:0 8px 20px #0002;padding:14px}.little{display:flex;flex-direction:column;justify-content:space-between;min-height:95px;min-width:98px}.little strong,.little>svg{font-size:22px;width:auto;height:32px;align-self:flex-start}.little>svg{width:29px}.focusCard{background:#f4cb80;transform:translateY(-5px)}
+.mockPaper{width:min(255px,96%)}.mockPaper>div{margin-top:10px;border-top:1px dashed #dcdce2;padding-top:10px}.mockPaper bdi,.mockPaper b em{margin-right:auto}.mockPaper strong{font-size:20px;display:block;margin-top:7px}.mockPaper small{display:inline;font-size:12px}.lessonArt em{font-size:12px;background:#fbe8c5;padding:3px 7px;border-radius:7px;font-style:normal;color:#66430f}.transitionRow,.dates{justify-content:space-between}.transitionRow em,.art-telegram em{color:#175e4a;background:#e2f6ef}.dates em:last-child{background:#222;color:white}
+#stepArt .lessonArt{background:none;min-height:154px;margin-top:6px}.ticket{padding:18px 20px 7px}.tourbody p{min-height:104px;font-size:14px}.tourbody h2{font-size:20px}.tourbody{padding:20px 23px}
+@media(prefers-reduced-motion:no-preference){.manual details[open] .chapter,#stepArt .lessonArt:not([hidden]){animation:unfold .23s ease-out}@keyframes unfold{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:none}}}
+@media(max-width:760px){.chapter{grid-template-columns:1fr;padding:14px;gap:14px}.manual summary{padding:16px 14px;font-size:14px;gap:9px}.manualTop{padding:19px 14px;flex-wrap:wrap}.manualTop p{font-size:12px}.manualTop button{font-size:13px;padding-inline:12px}.manualTop h2{font-size:18px}.lessonArt{gap:6px}.little{padding:11px;min-width:88px}.ticket{padding-inline:14px}.tourbody{padding:17px}.mockPaper{padding:12px}.manual summary svg{flex:none}}
+@media(max-height:630px){#stepArt .lessonArt{min-height:128px}.tourbody p{min-height:0}}
