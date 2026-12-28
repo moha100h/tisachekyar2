@@ -125,10 +125,40 @@ async function openSheet(url) {
     document.body.classList.remove("loading");
   }
 }
-const side = (open) => {
-  document.body.classList.toggle("shown", open);
-  $("#shade").hidden = !open;
-};
+const drawer = $('#drawer'), burger = $('.burger');
+const compactNav = matchMedia('(max-width:1180px)');
+function side(open) {
+  if (!drawer) return;
+  open = open && compactNav.matches;
+  const wasOpen = document.body.classList.contains('shown');
+  document.body.classList.toggle('shown', open);
+  burger.setAttribute('aria-expanded', String(open));
+  drawer.inert = compactNav.matches && !open;
+  for (const el of $$('body > header, body > main, body > .dock')) el.inert = open;
+  if (open) {
+    drawer.scrollTop = 0;
+    $('#drawerClose').focus({preventScroll:true});
+  } else if (wasOpen) {
+    (compactNav.matches ? burger : $('.brand',drawer)).focus({preventScroll:true});
+  }
+}
+if (drawer) {
+  side(false);
+  compactNav.addEventListener('change', () => {
+    drawer.classList.remove('animated');
+    side(false);
+  });
+  window.addEventListener('pageshow', e => { if (e.persisted) side(false); });
+  drawer.addEventListener('keydown', e => {
+    if (e.key !== 'Tab' || !document.body.classList.contains('shown')) return;
+    const links = $$('a, button',drawer);
+    const first = links[0], last = links.at(-1);
+    if (e.shiftKey ? e.target===first : e.target===last) {
+      e.preventDefault();
+      (e.shiftKey ? last : first).focus();
+    }
+  });
+}
 document.addEventListener("click", (e) => {
   const a = e.target.closest("a");
   if (a && a.hasAttribute("data-popup") && !e.ctrlKey && !e.metaKey) {
@@ -137,8 +167,8 @@ document.addEventListener("click", (e) => {
   } else if (a?.hasAttribute("data-close") && popup.open) {
     e.preventDefault();
     cancel();
-  } else if (e.target.closest(".burger")) side(true);
-  else if (e.target.id === "shade") side(false);
+  } else if (e.target.closest(".burger")) { drawer.classList.add("animated"); side(true); }
+  else if (e.target.id === "shade" || e.target.closest("#drawerClose")) side(false);
   else if (e.target.closest("[data-zoom]")) {
     $("img", zoom).src = $("[data-zoom] img").src;
     zoom.showModal();
