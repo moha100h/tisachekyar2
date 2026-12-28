@@ -16,6 +16,8 @@ styles=['success','primary',None,'danger',None,None,'primary',None,None,'success
 keys=[dict(text=k,**({'style':style} if style else {})) for k,style in zip(labels,styles)]
 keyboard={'keyboard':[keys[i:i+2] for i in range(0,len(keys),2)],'resize_keyboard':True,'is_persistent':True,'input_field_placeholder':'انتخاب گزینه یا جست‌وجوی چک'}
 
+keyboard['keyboard'].insert(0,[dict(text='➕ ثبت چک',style='success'),dict(text='📖 راهنما',style='primary')])
+
 def btn(text,data,style='primary'):
     return dict(text=text,callback_data=data,style=style)
 
@@ -99,6 +101,111 @@ def line(r):
     return f"{r['kind']} | {r['person']} | {fa(r['num'])}\n{money(r['amount'])} ریال • {fa(r['due'])} • {r['status']}"
 
 
+fields=dict(kind='نوع چک',owner='مالک',medium='قالب',num='شماره چک',amount='مبلغ به ریال',person='طرف حساب',issued='تاریخ صدور',due='سررسید',sayad='شناسه صیادی',phone='موبایل',project='پروژه',note='توضیحات',image='تصویر',alarm='یادآوری')
+choices=dict(kind=kinds,owner=['خودم','مشتری'],medium=['کاغذی','دیجیتال'],alarm=['۷، ۳، ۱ روز و روز موعد','خاموش'])
+optional={'sayad','phone','project','note','image'}
+
+def fetch_photo(fid):
+    info=api('getFile',file_id=fid)
+    path=info.get('file_path','')
+    if not re.fullmatch(r'[\w/-]+\.[a-zA-Z0-9]+',path): raise ValueError('تصویر را دوباره بفرستید.')
+    with requests.get('https://api.telegram.org/file/bot'+os.environ['BOT_TOKEN']+'/'+path,stream=True,timeout=15) as res:
+        res.raise_for_status()
+        b=res.raw.read(12*1024**2+1)
+    photo(b)
+    return b
+
+def draft(uid,chat,state,m,action,cb):
+    t=m.get('text','').strip() if not cb else ''
+    old=(state or '')[6:]
+    d=recall(uid,chat,'draft',old)
+    names=list(fields)
+    if not cb and t in ('/new','ثبت چک','➕ ثبت چک') and not d:
+        d=dict(i=0,f=dict(status=statuses[0],submission=ident()),last=0)
+        cmd='open'
+    elif not d or (cb and not action.startswith('add:'+old+':')):
+        return tell(chat,'این مرحله دیگر فعال نیست. آخرین پیام ثبت را دنبال کنید یا /new را بزنید.')
+    else:
+        cmd=action.split(':',2)[2] if cb else 'input'
+        if not cb and t in ('/new','ثبت چک','➕ ثبت چک'):cmd='open'
+    d=dict(d,f=d['f'].copy());f=d['f'];i=d['i'];k=names[i] if i<len(names) else None
+    if not cb and m.get('message_id',0):
+        if m['message_id']<=d['last']:return
+        d['last']=m['message_id']
+    def setmode(value):
+        with db() as con:return con.execute('update users set mode=? where id=? and chat=? and mode is ?',(value,uid,chat,state)).rowcount
+    if cmd=='stop':
+        if setmode(None):views.pop(old,None);return tell(chat,'ثبت لغو شد. چکی اضافه نشد.')
+        return
+    error=''
+    try:
+        if cmd=='save' and not k:
+            img=fetch_photo(f['image']) if f.get('image') else None
+            for slot in ('a7','a3','a1','a0'):f.pop(slot,None)
+            if f['alarm']==choices['alarm'][0]:f.update(a7=1,a3=1,a1=1,a0=1)
+            with db() as con:
+                con.execute('begin immediate')
+                if not one(con,'select 1 from users where chat=? and id=? and mode=?',chat,uid,state):return
+                cid=save(uid,f,image=img)
+                con.execute('update users set mode=null where id=?',(uid,))
+            views.pop(old,None);audit(uid,'ثبت چک از تلگرام',cid)
+            return tell(chat,'✅ ثبت شد\n'+line(get(uid,cid)),inline([btn('مشاهده چک','show:'+cid),btn('فاکتور PDF','pdf:'+cid)]))
+        if cmd=='back':i=max(0,i-1);d.pop('edit',None)
+        elif cmd=='fast' and k=='sayad' and not d.get('edit'):
+            for name in optional:f.setdefault(name,'')
+            i=names.index('alarm')
+        elif cmd.startswith('edit') and not k:
+            i=int(cmd[4:]);d['edit']=True
+        elif cmd!='open' and k:
+            v=t
+            if cmd=='skip' and k in optional:v=''
+            elif k in choices:
+                if not cmd.startswith('pick'):raise ValueError('یکی از دکمه‌های زیر را انتخاب کنید.')
+                v=choices[k][int(cmd[4:])]
+            elif k=='image':
+                file=(m.get('photo') or [m.get('document',{})])[-1]
+                if not file.get('file_id') or file.get('file_size',0)>12582912:raise ValueError('عکس یا فایل تصویری تا ۱۲ مگابایت بفرستید.')
+                v=file['file_id']
+            elif k in ('issued','due'):
+                v=date(today() if cmd=='today' else v)
+                if k=='due' and v<f['issued'] or k=='issued' and f.get('due','9999')<v:raise ValueError('سررسید نباید قبل از صدور باشد.')
+            elif not v:raise ValueError('متن وارد کنید یا دکمه مناسب را بزنید.')
+            elif k=='amount':
+                v=re.sub('[,٬ ]','',norm(v))
+                if not re.fullmatch('[0-9]{1,18}',v) or not int(v):raise ValueError('مبلغ صحیح و مثبت به ریال لازم است.')
+            elif k=='phone' and not re.fullmatch(r'09[0-9]{9}|\+989[0-9]{9}',norm(v)):raise ValueError('موبایل معتبر وارد کنید.')
+            elif k=='sayad':
+                v=norm(v)
+                if not re.fullmatch('[0-9]{16}',v):raise ValueError('صیادی باید ۱۶ رقم باشد.')
+                with db(uid) as con:
+                    if one(con,'select 1 from checks where sayad=?',v):raise ValueError('این شناسه قبلاً ثبت شده است.')
+            elif len(v)>dict(num=40,note=1500).get(k,100):raise ValueError('متن بیش از حد طولانی است.')
+            f[k]=v;i=len(names) if d.pop('edit',False) else i+1
+    except (ValueError,IndexError) as e:error='⚠️ '+str(e)+'\n'
+    except (requests.RequestException,RuntimeError):error='تصویر دریافت نشد؛ دوباره تلاش یا تصویر را اصلاح کنید.\n'
+    if not 0<=i<=len(names):return
+    d['i']=i;key=remember(uid,chat,'draft',d)
+    if not setmode('draft:'+key):return
+    views.pop(old,None)
+    def b(label,op,style='primary'):return btn(label,'add:'+key+':'+op,style)
+    rows_=[]
+    if i<len(names):
+        k=names[i];text='ثبت چک  •  '+fa(i+1)+' از '+fa(len(names))+'\n'+fields[k]+(' (اختیاری)' if k in optional else '')
+        text+='\n'+dict(amount='مثال: ۱۲٬۵۰۰٬۰۰۰',issued='شمسی؛ مانند ۱۴۰۵/۰۷/۰۲',due='شمسی؛ مانند ۱۴۰۵/۰۸/۱۵',image='برای حفظ کیفیت، تصویر را به‌صورت فایل بفرستید.',sayad='۱۶ رقم').get(k,'')
+        if k in choices:rows_.append([b(x,'pick'+str(j)) for j,x in enumerate(choices[k])])
+        if k in ('issued','due'):rows_.append([b('امروز • '+fa(today()),'today')])
+        if k in optional:rows_.append([b('بدون '+fields[k],'skip')])
+    else:
+        text='مرور نهایی • هنوز ثبت نشده\n'
+        for name,label in fields.items():
+            v=f[name];v=money(int(v)).replace(',', '٬') if name=='amount' else ('دارد' if v else '') if name=='image' else v
+            text+=label+' : '+(fa(v) or '—')+'\n'
+        rows_=[[b('تأیید و ثبت چک','save','success')]]+[[b('اصلاح '+fields[names[j]],'edit'+str(j)) for j in (n,n+1)] for n in range(0,len(names),2)]
+    if i==names.index('sayad') and not d.get('edit'):rows_.append([b('عبور از همه موارد اختیاری','fast')])
+    rows_.append(([b('قبلی','back')] if i else [])+[b('انصراف','stop','danger')])
+    return tell(chat,error+text,inline(*rows_))
+
+
 def handle(update):
     cb = update.get("callback_query")
     m = cb.get("message",{}) if cb else update.get("message", {})
@@ -120,7 +227,9 @@ def handle(update):
                 (chat, digest(t[7:].strip().encode()), int(time.time())),
             )
             u = one(c, "select * from users where chat=?", chat)
-        if u and not cb:
+        active=u and (u['mode'] or '').startswith('draft:')
+        writing=(cb and action.startswith('add:')) or (not cb and (t in ('/new','ثبت چک','➕ ثبت چک') or active and t not in sum(buttons,[])+['/menu','/cancel','/help','📖 راهنما','راهنما','/backup','/start']))
+        if u and not cb and not writing:
             c.execute(
                 "update users set mode=? where chat=?",
                 (t if t in buttons[2] or t == "گزارش روزانه" else None, chat),
@@ -132,9 +241,13 @@ def handle(update):
             {"remove_keyboard": True},
         )
     uid = u["id"]
+    if writing:return draft(uid,chat,u['mode'],m,action,cb)
+    if active and not cb:views.pop(u['mode'][6:],None)
+    if not cb and t=='/cancel':return tell(chat,'عملیات متوقف شد.')
+    if not cb and t in ('/help','📖 راهنما','راهنما'):return tell(chat,'چک‌یار تیسا | راهنمای سریع\n/new ثبت چک با مبلغ ریالی و تاریخ شمسی\nتا تأیید نهایی چیزی ثبت نمی‌شود. هر مرحله ۱۵ دقیقه فرصت دارد. خروج به منو یا انتخاب بخش دیگر پیش‌نویس را لغو می‌کند.\n/cancel انصراف\n/menu منوی اصلی\n/backup پشتیبان‌گیری\nبرای جست‌وجو نام یا شماره چک را بفرستید. هنگام بازگردانی ابتدا در امنیت پنل مجوز بگیرید.')
     if not cb and t in ('پشتیبان‌گیری','پشتیبانگیری','/backup'):
         state='فعال' if zip_enabled(uid) else 'خاموش'
-        return tell(chat,'پشتیبان‌گیری  •  ارسال خودکار: '+state+'\nفایل شامل اطلاعات و عکس‌های چک‌هاست و رمزگذاری نشده است. تنظیم ارسال در پنل قرار دارد.',inline([btn('ساخت و دریافت بکاپ','vault:new','success')],[btn('بازگردانی نسخه قبلی','vault:list')]))
+        return tell(chat,'پشتیبان‌گیری  •  ارسال خودکار: '+state+'\nفایل شامل اطلاعات و عکس‌های چک‌هاست و رمزگذاری شده است. تنظیم ارسال در پنل قرار دارد.',inline([btn('ساخت و دریافت بکاپ','vault:new','success')],[btn('بازگردانی نسخه قبلی','vault:list')]))
     if cb and action.startswith('vault:'):
         return vault(uid,chat,action[6:])
     mode = u["mode"]
@@ -263,7 +376,10 @@ def drain():
             with db() as c:
                 if not one(c,'select 1 from outbox where name=?',name): continue
             path=home/name
-            if path in archives(uid) and zip_enabled(uid): ship(uid,chat,path)
+            if path in archives(uid) and zip_enabled(uid):
+                with zipfile.ZipFile(path) as z:
+                    safe=all(x.flag_bits & 1 for x in z.infolist())
+                if safe: ship(uid,chat,path)
             with db() as c: c.execute('delete from outbox where name=?',(name,))
         except Exception as exc:
             log.warning('ZIP delivery: %s',type(exc).__name__)
@@ -279,7 +395,7 @@ def vault(uid,chat,action):
         if action=='list':
             paths=archives(uid)[:12]
             if not paths: return tell(chat,'هنوز نسخه‌ای ندارید. ابتدا یک بکاپ بسازید.')
-            return tell(chat,'نسخه را انتخاب کنید • ساعت تهران، جدیدترین در ابتدا. برای فایل قدیمی‌تر از پنل استفاده کنید.',inline(*[[btn(stamp(p),'vault:pick:'+remember(uid,chat,'pick',p))] for p in paths]))
+            return tell(chat,'ابتدا از منوی امنیت پنل مجوز بازگردانی بگیرید. نسخه را انتخاب کنید • ساعت تهران، جدیدترین در ابتدا. برای فایل قدیمی‌تر از پنل استفاده کنید.',inline(*[[btn(stamp(p),'vault:pick:'+remember(uid,chat,'pick',p))] for p in paths]))
         op,_,key=action.partition(':')
         if op not in ('pick','apply','stop'): return
         path=recall(uid,chat,'pick' if op=='pick' else 'apply',key)
@@ -289,11 +405,15 @@ def vault(uid,chat,action):
         if op=='pick':
             token=remember(uid,chat,'apply',path)
             return tell(chat,'بازگردانی '+stamp(path)+'؟\nهمه چک‌ها، تصاویر و سوابق فعلی جایگزین می‌شوند. ابتدا یک نسخه ایمنی می‌سازیم. مهلت تأیید: ۹۰ ثانیه.',inline([btn('انصراف','vault:stop:'+token),btn('تأیید جایگزینی','vault:apply:'+token,'danger')]))
+        with db() as c:
+            authorized=c.execute('delete from grants where uid=? and chat=? and until>?',(uid,chat,int(time.time()))).rowcount
+        if not authorized:return tell(chat,'ابتدا در پنل ← امنیت، مجوز سه‌دقیقه‌ای بازگردانی را بگیرید و دوباره نسخه را انتخاب کنید.')
         with path.open('rb') as source:
             restore(uid,source,protect=True,chat=chat)
     except Exception as exc:
         log.error('Vault operation: %s',type(exc).__name__)
         return tell(chat,'عملیات کامل نشد. فایل، فضای سرور و اتصال را بررسی کنید و از تنظیمات پنل کمک بگیرید.')
+    audit(uid,'بازگردانی از تلگرام')
     return tell(chat,'نسخه '+stamp(path)+' بازگردانی شد. پنل باز را دوباره بارگذاری کنید.')
 
 
@@ -423,8 +543,43 @@ def tick(task):
             log.error("%s failed for %s: %s", task, uid, type(e).__name__)
 
 
+def push_tick():
+    if now().hour<8:return
+    from pywebpush import webpush
+    with db() as c:
+        subs=c.execute('select * from pushes where not exists(select 1 from notified where uid=endpoint and day=?)',(today(),)).fetchall()
+    for sub in subs:
+        try:
+            if not any(n>=0 for r,n in reminders(sub['uid'])):continue
+            webpush(subscription_info=json.loads(sub['sub']),data='یادآوری سررسید جدید دارید.',vapid_private_key=push_key()[0],vapid_claims={'sub':'mailto:'+env('SMTP_FROM','admin@example.org')},timeout=8,ttl=3600)
+            with db() as c:c.execute('insert or replace into notified values(?,?)',(sub['endpoint'],today()))
+        except Exception as e:
+            if getattr(getattr(e,'response',None),'status_code',None) in (404,410):
+                with db() as c:c.execute('delete from pushes where endpoint=?',(sub['endpoint'],))
+            else:log.warning('Web push: %s',type(e).__name__)
+
+
+def housekeeping():
+    last=0
+    while True:
+        try:
+            if time.time()-last>3600:
+                with db() as c:
+                    ids=c.execute('select id from users').fetchall();c.execute('delete from notified where day<>?',(today(),))
+                for u in ids:
+                    if (home/(u[0]+'.db')).exists():
+                        with db(u[0]) as c:sweep(c)
+                last=time.time()
+            push_tick()
+        except Exception as e:log.error('Maintenance: %s',type(e).__name__)
+        time.sleep(180)
+
+
 if __name__ == "__main__":
     task = sys.argv[1]
+    if task=='backup':
+        import threading
+        threading.Thread(target=housekeeping,daemon=True).start()
     if task=='alerts' and env('BOT_TOKEN'):
         import threading
         threading.Thread(target=daily_loop,daemon=True).start()

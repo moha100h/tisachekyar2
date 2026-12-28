@@ -75,7 +75,8 @@ class Test(unittest.TestCase):
                 (self.uid, self.uid + "@example.org"),
             )
         with self.client.session_transaction() as s:
-            s.update(uid=self.uid, v=0, csrf="test")
+            s.update(uid=self.uid,v=0,csrf='test',sid=self.uid)
+        with c.db() as d:d.execute('insert into sessions values(?,?,?,?,?)',(self.uid,self.uid,'test',int(c.time.time()),0))
 
     def test_repeat_and_stale(self):
         uid = self.uid
@@ -315,7 +316,8 @@ class Test(unittest.TestCase):
                 "insert into users(id,email) values(?,?)", (other, "other@example.org")
             )
         with a.session_transaction() as s:
-            s["uid"] = other
+            s["uid"] = other;s['sid']=other
+        with c.db() as d:d.execute('insert into sessions values(?,?,?,?,?)',(other,other,'test',int(c.time.time()),0))
         for path in [
             url,
             p,
@@ -435,8 +437,9 @@ class Test(unittest.TestCase):
         with self.assertRaises(ValueError):
             c.restore(uid, io.BytesIO(archive.read_bytes()[:-50]))
         assert len(c.rows(uid, {})) == 3
+        with c.db() as d:d.execute('update users set pw=? where id=?',(web.hashpw(pw),uid))
         post(
-            a, "/restore", agree="on", file=(io.BytesIO(archive.read_bytes()), "b.zip")
+            a, "/restore", proof=pw,agree="on", file=(io.BytesIO(archive.read_bytes()), "b.zip")
         )
         assert len(c.rows(uid, {})) == 2
         with c.db(uid) as db:

@@ -1,0 +1,8 @@
+test_bot_auth (__main__.Delivery.test_bot_auth) ... ok
+test_one_push (__main__.Delivery.test_one_push) ... ok
+test_previous (__main__.Delivery.test_previous) ... ok
+
+----------------------------------------------------------------------
+Ran 3 tests in 12.538s
+
+OK

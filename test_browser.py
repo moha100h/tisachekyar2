@@ -135,7 +135,7 @@ with server() as testdir, sync_playwright() as pl:
         if width == 390:
             press('#skip')
         else:
-            for _ in range(5): press('#forward')
+            for _ in range(9): press('#forward')
         p.locator('#tour').wait_for(state='hidden')
         p.reload(); assert not p.locator('#tour').is_visible()
         press('#guide'); press('#skip')
@@ -290,6 +290,7 @@ with server() as testdir, sync_playwright() as pl:
                 "buffer": archive.read_bytes(),
             }
         )
+        fill("proof",pwd)
         field("agree").check()
         click("بررسی و بازیابی")
         wait(".notice")

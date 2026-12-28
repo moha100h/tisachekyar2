@@ -1,0 +1,10 @@
+test_cancel (test_bot27.Wizard.test_cancel) ... ok
+test_create (test_bot27.Wizard.test_create) ... ok
+test_expiry (test_bot27.Wizard.test_expiry) ... ok
+test_fast (test_bot27.Wizard.test_fast) ... ok
+test_picture (test_bot27.Wizard.test_picture) ... ok
+
+----------------------------------------------------------------------
+Ran 5 tests in 3.519s
+
+OK
