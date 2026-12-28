@@ -1507,3 +1507,38 @@ html{scroll-padding-bottom:104px;scroll-padding-top:78px}
 .pager{padding:12px;justify-content:center;gap:18px}#daily{scroll-margin-top:100px}
 #results[aria-busy=true]{pointer-events:none;opacity:1}
 @media(max-width:760px){input:not([type=radio]):not([type=checkbox]),select,textarea{font-size:16px}}
+/* Checkyar drawer */
+#drawerClose,.drawerDate,.drawerArrow{display:none}
+@media(max-width:1180px){
+  header .burger{width:44px;height:44px;border-radius:14px;background:#f4f4f6;color:#1c1d20}
+  header .burger:active{background:#fae8c6}
+  #drawer{width:min(260px,76vw);border-radius:16px 0 0 16px;background:#191a1e;
+    padding:calc(13px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right)) calc(14px + env(safe-area-inset-bottom)) 12px;
+    overscroll-behavior:contain;transform:translate3d(103%,0,0);visibility:hidden;pointer-events:none}
+  #shade{opacity:0;pointer-events:none;background:#090b1385;touch-action:none}
+  .shown #shade{opacity:1;pointer-events:auto}
+  .shown #drawer{transform:translate3d(0,0,0);visibility:visible;pointer-events:auto}
+  .drawerHead,.drawerDate,#drawerClose{display:flex;align-items:center}
+  .drawerHead{justify-content:space-between;padding:0 4px;gap:4px}
+  #drawerClose{width:44px;height:44px;min-height:44px;padding:0;justify-content:center;color:white;background:transparent;border:0;border-radius:50%}
+  .drawerDate{gap:9px;font-size:12px;color:#ceced3;margin:12px 6px 0}
+  .drawerDate svg{width:17px;color:var(--gold)}
+  .drawerDate:after{content:'';flex:1;height:1px;background:#ffffff24}
+  #drawer .navlinks{margin:14px 0;gap:2px}
+  #drawer .navlinks a{min-height:44px;font-size:14px;border-radius:9px;gap:11px;padding:6px 12px;color:#e7e7ea}
+  #drawer .navlinks a.active{background:#f4cb8017;color:#f4cb80;box-shadow:inset -3px 0 #f4cb80}
+  #drawer .navlinks a:not(.active)>svg{color:#bfc0c6}
+  .drawerArrow{margin-right:auto;opacity:.65}
+  #drawer .brand{font-size:17px;gap:8px} #drawer .brand svg{width:34px;height:34px} #drawer .brand small{font-size:8px;letter-spacing:1.3px} #drawer .navlinks svg,#drawer .account svg{width:18px;height:18px}
+  #drawer .account{border-top:1px solid #ffffff1a;padding-top:6px}
+  #drawer .account a{font-size:13px;padding:6px;gap:9px}
+  #drawer .account a div{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #drawer .account i{width:32px;height:32px;color:#f4cb80;background:#f4cb8015;border-radius:50%}
+  #drawer .exit{color:#ffb9b4;margin-top:0;min-height:44px;font-size:13px;padding:6px 12px}
+  #drawer :focus-visible{outline:2px solid white;outline-offset:2px}
+  @media(prefers-reduced-motion:no-preference){
+    #shade{transition:opacity .24s ease}
+    #drawer.animated{transition:transform .25s cubic-bezier(.4,0,.6,1),visibility 0s linear .25s}
+    .shown #drawer.animated{transition:transform .36s cubic-bezier(.2,.78,.22,1),visibility 0s}
+  }
+}
