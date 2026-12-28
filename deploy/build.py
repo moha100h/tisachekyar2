@@ -1,0 +1,17 @@
+from pathlib import Path
+import tarfile, io, base64, hashlib, gzip, os
+os.chdir(Path(__file__).resolve().parent.parent)
+items='app.py core.py worker.py restore_cli.py requirements.txt templates static deploy/setup.sh deploy/unit deploy/preflight.py'.split()
+b=io.BytesIO()
+def normal(t):
+    assert t.isdir() or t.isfile()
+    t.mtime=t.uid=t.gid=0
+    t.uname=t.gname=''
+    t.mode=0o755 if t.isdir() else 0o644
+    return t
+with tarfile.open(fileobj=b,mode='w') as t:
+    for item in items: t.add(item,filter=normal)
+data=gzip.compress(b.getvalue(),mtime=0)
+p=Path('install.sh')
+p.write_bytes(Path('deploy/bootstrap').read_bytes().replace(b'__HASH__',hashlib.sha256(data).hexdigest().encode())+base64.encodebytes(data))
+p.chmod(0o755)

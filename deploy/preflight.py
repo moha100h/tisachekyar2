@@ -1,0 +1,41 @@
+import os, smtplib, ssl, sys, tempfile, secrets, io
+from pathlib import Path
+from email_validator import validate_email
+from PIL import Image
+
+def check():
+    e = os.environ
+    validate_email(e['SMTP_FROM'],check_deliverability=False,allow_smtputf8=False)
+    port=int(e['SMTP_PORT'])
+    ctx=ssl.create_default_context()
+    host=e['SMTP_HOST']
+    with (smtplib.SMTP_SSL(host, port, timeout=20, context=ctx) if port==465 else smtplib.SMTP(host, port, timeout=20)) as server:
+        if port!=465: server.starttls(context=ctx)
+        if e['SMTP_USER']: server.login(e['SMTP_USER'],e['SMTP_PASS'])
+    print('SMTP TLS and connection OK')
+    if e.get('BOT_TOKEN'):
+        import worker
+        if not worker.api('getMe')['is_bot'] or worker.api('getWebhookInfo')['url']:
+            raise RuntimeError('Bot unavailable or webhook enabled')
+        print('Telegram identity and polling configuration OK')
+
+def smoke():
+    with tempfile.TemporaryDirectory() as tmp:
+        os.environ.update(TISA_DATA=tmp,TISA_SECRET=secrets.token_hex(32))
+        import app, core, worker
+        with core.db() as conn:
+            assert conn.execute('pragma integrity_check').fetchone()[0]=='ok'
+        uid=core.ident()
+        pic=io.BytesIO(); Image.new('RGB',(20,20)).save(pic,'PNG')
+        core.save(uid,dict(kind=core.kinds[0],owner='خودم',medium='کاغذی',status=core.statuses[0],num='1',person='آزمایش',issued=core.today(),due=core.today(),amount='1000'),image=pic.getvalue())
+        core.restore(uid,core.backup(uid))
+        assert core.pdf(core.rows(uid,{})).startswith(b'%PDF')
+        assert app.app.test_client().get('/login',base_url=os.environ['BASE_URL']).status_code==200
+        print('SQLite, WebP, restore, PDF and login OK')
+
+if __name__=='__main__':
+    smoke()
+    if '--offline' not in sys.argv:
+        try: check()
+        except Exception as error:
+            sys.exit('Check SMTP settings or bot token, network and webhook: '+type(error).__name__)

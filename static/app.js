@@ -174,7 +174,10 @@ async function refresh(url = location.href, partial = false) {
     if (partial) history.replaceState(null, "", url);
     return true;
   } catch (e) {
-    if (e.name !== "AbortError") message(explain(e));
+    if (e.name !== "AbortError") {
+      if (partial && id === serial) area.replaceChildren();
+      message(explain(e));
+    }
     return false;
   } finally {
     area.removeAttribute("aria-busy");
@@ -203,6 +206,7 @@ document.addEventListener("input", (e) => {
       el.value.length >= 10
     )
       delay = setTimeout(filter, 290);
+    else $("#results").replaceChildren();
   }
 });
 document.addEventListener("change", (e) => {

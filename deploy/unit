@@ -1,0 +1,22 @@
+[Unit]
+Description=Tisa Checkyar %i
+After=network-online.target
+Wants=network-online.target
+[Service]
+User=tisa
+Group=tisa
+WorkingDirectory=/opt/tisa
+EnvironmentFile=/etc/tisa/tisa.env
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=HOME=/var/lib/tisa
+ExecStart=/opt/tisa/venv/bin/python worker.py %i
+Restart=always
+RestartSec=5
+UMask=0077
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/tisa
+ProtectHome=true
+NoNewPrivileges=true
+[Install]
+WantedBy=multi-user.target

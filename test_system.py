@@ -115,6 +115,38 @@ class Test(unittest.TestCase):
         assert c.json.loads(obj["history"])[-1][3] == "بررسی تاریخچه"
         assert obj["alerts"] == r["alerts"]
 
+    def test_date_limits(self):
+        self.assertEqual(c.date('۱۴۰۳-۱۲-۳۰'),'1403/12/30')
+        self.assertEqual(c.date('١٤٠٤/١/١'),'1404/01/01')
+        for text in ['1404/12/30','1404/7/31','1404/-1/1','14_04/01/01']:
+            with self.assertRaises(ValueError): c.date(text)
+        with self.assertRaises(ValueError): c.rows(self.uid,dict(start='1404/02/01',end='1404/01/01'))
+
+    def test_accounting_bounds(self):
+        for i in range(12): c.save(self.uid,seed(i,amount='۹۹۹٬۹۹۹٬۹۹۹٬۹۹۹٬۹۹۹٬۹۹۹'))
+        rs=c.rows(self.uid,{})
+        self.assertEqual(sum(x['amount'] for x in rs),11999999999999999988)
+        self.assertIn(c.fa('11,999,999,999,999,999,988'),self.client.get('/?page=reports').get_data(as_text=True))
+        with self.assertRaises(ValueError): c.save(self.uid,seed(23,amount='1'+'0'*18))
+
+    def test_schedule_limits(self):
+        for schedule,seconds in [('روزانه',86400),('هفتگی',604800)]:
+            with c.db() as db: db.execute('update users set schedule=?,last=? where id=?',(schedule,100000,self.uid))
+            with patch.object(w,'backup') as b, patch.object(w.time,'time',return_value=100000+seconds-1) as clock:
+                w.tick('backup')
+                self.assertNotIn((self.uid,),[x.args for x in b.call_args_list]); clock.return_value+=1
+                w.tick('backup');w.tick('backup')
+                self.assertEqual([x.args for x in b.call_args_list].count((self.uid,)),1)
+
+    def test_archive_retention_cli(self):
+        import subprocess,sys
+        c.save(self.uid,seed())
+        for i in range(14): path=c.backup(self.uid)
+        self.assertEqual(len(c.archives(self.uid)),12)
+        c.save(self.uid,seed(1))
+        subprocess.run([sys.executable,'restore_cli.py',self.uid+'@example.org',str(path)],input='RESTORE\n',text=True,capture_output=True,check=True)
+        self.assertEqual(len(c.rows(self.uid,{})),1)
+
     def test_auth(self):
         a = web.app.test_client()
         email = "tisa@example.org"
