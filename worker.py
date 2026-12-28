@@ -7,11 +7,12 @@ buttons = [
     ["نزدیک سررسید", "سررسید گذشته"],
     ["جستجو", "جستجوی صیادی"],
     ["گزارش", "فاکتور PDF"],
-    ["گزارش روزانه", "قطع اتصال"],
+    ["گزارش روزانه", "پشتیبان‌گیری"],
+    ["قطع اتصال"],
 ]
-icons='📥 📤 ⏳ 🔴 🔍 🔢 📊 📄 🕘 🔌'.split()
+icons='📥 📤 ⏳ 🔴 🔍 🔢 📊 📄 🕘 🗂 🔌'.split()
 labels={icon+' '+name:name for icon,name in zip(icons,sum(buttons,[]))}
-styles=['success','primary',None,'danger',None,None,'primary',None,None,None]
+styles=['success','primary',None,'danger',None,None,'primary',None,None,'success',None]
 keys=[dict(text=k,**({'style':style} if style else {})) for k,style in zip(labels,styles)]
 keyboard={'keyboard':[keys[i:i+2] for i in range(0,len(keys),2)],'resize_keyboard':True,'is_persistent':True,'input_field_placeholder':'انتخاب گزینه یا جست‌وجوی چک'}
 
@@ -28,7 +29,7 @@ def remember(uid,chat,kind,value):
     while views and (len(views)>=2048 or next(iter(views.values()))[0]<=ts):
         views.pop(next(iter(views)))
     key=ident()[:20]
-    views[key]=(ts+(90 if kind=='unlink' else 900),uid,chat,kind,value)
+    views[key]=(ts+(90 if kind in ('unlink','apply') else 900),uid,chat,kind,value)
     return key
 
 def recall(uid,chat,kind,key):
@@ -131,6 +132,11 @@ def handle(update):
             {"remove_keyboard": True},
         )
     uid = u["id"]
+    if not cb and t in ('پشتیبان‌گیری','پشتیبانگیری','/backup'):
+        state='فعال' if zip_enabled(uid) else 'خاموش'
+        return tell(chat,'پشتیبان‌گیری  •  ارسال خودکار: '+state+'\nفایل شامل اطلاعات و عکس‌های چک‌هاست و رمزگذاری نشده است. تنظیم ارسال در پنل قرار دارد.',inline([btn('ساخت و دریافت بکاپ','vault:new','success')],[btn('بازگردانی نسخه قبلی','vault:list')]))
+    if cb and action.startswith('vault:'):
+        return vault(uid,chat,action[6:])
     mode = u["mode"]
     f = {}
     if cb:
@@ -194,7 +200,7 @@ def handle(update):
     if t == 'گزارش روزانه':
         d=daily_pref(uid)
         state='فعال • '+fa(d['at']) if d and d['enabled'] else 'خاموش'
-        return tell(chat,'گزارش روزانه: '+state+'\nبرای فعال‌سازی یا تغییر ساعت، زمان تهران را مثل ۰۸:۳۰ بفرستید. برای لغو بنویسید «خاموش». ارسال پشتیبان فقط از تنظیمات پنل فعال می‌شود.',inline([btn(fa(x),'clock:'+x) for x in ('08:00','12:00','18:00')],[btn('خاموش کردن گزارش','clock:off','danger')]))
+        return tell(chat,'گزارش روزانه: '+state+'\nبرای فعال‌سازی یا تغییر ساعت، زمان تهران را مثل ۰۸:۳۰ بفرستید. برای لغو بنویسید «خاموش». پیوست پشتیبان گزارش در پنل قابل تنظیم است.',inline([btn(fa(x),'clock:'+x) for x in ('08:00','12:00','18:00')],[btn('خاموش کردن گزارش','clock:off','danger')]))
     if mode == 'گزارش روزانه' and t not in sum(buttons,[]):
         d=daily_pref(uid)
         if t=='خاموش':
@@ -232,6 +238,63 @@ def handle(update):
         if user(uid)['chat']==chat: return document(chat,'Tisa.pdf',data)
         return
     return listing(uid,chat,f)
+
+
+def stamp(path):
+    dt=datetime.fromtimestamp(int(path.stem.split('-')[-1])/1e9,ZoneInfo('Asia/Tehran'))
+    return fa(jal(dt)+dt.strftime('  %H:%M:%S'))
+
+
+def ship(uid,chat,path):
+    with path.open('rb') as stream:
+        if user(uid)['chat']!=chat: return
+        if os.fstat(stream.fileno()).st_size>48_000_000:
+            return tell(chat,'حجم نسخه '+stamp(path)+' از سقف ارسال بیشتر است. از تنظیمات پنل دانلود کنید.')
+        return document(chat,'Tisa-'+path.stem.split('-')[-1]+'.zip',stream)
+
+
+def drain():
+    # Single backup service. No database lock during Telegram calls.
+    with db() as c:
+        jobs=c.execute('select * from outbox where due<=? order by rowid limit 20',(int(time.time()),)).fetchall()
+    for item in jobs:
+        uid,chat,name=item['uid'],item['chat'],item['name']
+        try:
+            with db() as c:
+                if not one(c,'select 1 from outbox where name=?',name): continue
+            path=home/name
+            if path in archives(uid) and zip_enabled(uid): ship(uid,chat,path)
+            with db() as c: c.execute('delete from outbox where name=?',(name,))
+        except Exception as exc:
+            log.warning('ZIP delivery: %s',type(exc).__name__)
+            delay=min(1800,30*2**min(6,item['tries']))
+            with db() as c: c.execute('update outbox set tries=tries+1,due=? where name=?',(int(time.time())+delay,name))
+
+
+def vault(uid,chat,action):
+    stale='این انتخاب منقضی شده است. دوباره «پشتیبان‌گیری» را بزنید.'
+    try:
+        if action=='new':
+            return ship(uid,chat,backup(uid,notify=False))
+        if action=='list':
+            paths=archives(uid)[:12]
+            if not paths: return tell(chat,'هنوز نسخه‌ای ندارید. ابتدا یک بکاپ بسازید.')
+            return tell(chat,'نسخه را انتخاب کنید • ساعت تهران، جدیدترین در ابتدا. برای فایل قدیمی‌تر از پنل استفاده کنید.',inline(*[[btn(stamp(p),'vault:pick:'+remember(uid,chat,'pick',p))] for p in paths]))
+        op,_,key=action.partition(':')
+        if op not in ('pick','apply','stop'): return
+        path=recall(uid,chat,'pick' if op=='pick' else 'apply',key)
+        if not path or path not in archives(uid): return tell(chat,stale)
+        views.pop(key,None)
+        if op=='stop': return tell(chat,'بازگردانی لغو شد.')
+        if op=='pick':
+            token=remember(uid,chat,'apply',path)
+            return tell(chat,'بازگردانی '+stamp(path)+'؟\nهمه چک‌ها، تصاویر و سوابق فعلی جایگزین می‌شوند. ابتدا یک نسخه ایمنی می‌سازیم. مهلت تأیید: ۹۰ ثانیه.',inline([btn('انصراف','vault:stop:'+token),btn('تأیید جایگزینی','vault:apply:'+token,'danger')]))
+        with path.open('rb') as source:
+            restore(uid,source,protect=True,chat=chat)
+    except Exception as exc:
+        log.error('Vault operation: %s',type(exc).__name__)
+        return tell(chat,'عملیات کامل نشد. فایل، فضای سرور و اتصال را بررسی کنید و از تنظیمات پنل کمک بگیرید.')
+    return tell(chat,'نسخه '+stamp(path)+' بازگردانی شد. پنل باز را دوباره بارگذاری کنید.')
 
 
 def poll():
@@ -288,7 +351,7 @@ def report_tick(dt):
                     tell(chat,text)
                     mark('reported')
             if valid('delivered'):
-                path=backup(uid)
+                path=backup(uid,notify=False)
                 if not valid('delivered'): continue
                 if path.stat().st_size>48_000_000:
                     tell(chat,'حجم پشتیبان بیش از سقف ارسال تیساست. نسخه امروز را از تنظیمات پنل دریافت کنید.')
@@ -371,6 +434,7 @@ if __name__ == "__main__":
                 poll()
             else:
                 tick(task)
+                if task=="backup" and env("BOT_TOKEN"): drain()
                 time.sleep(30)
         except Exception as e:
             log.error("%s: %s", task, type(e).__name__)

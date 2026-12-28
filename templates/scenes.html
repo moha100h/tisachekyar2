@@ -1,0 +1,17 @@
+{% macro scene(k,icon) %}
+<div class="lessonArt art-{{k}}" aria-hidden="true">
+{% if k=='home' %}
+<div class="little"><b>{{icon('wallet')}} کل چک‌ها</b><strong>۱۲</strong></div><div class="little focusCard"><b>{{icon('calendar-clock')}} نزدیک سررسید</b><strong>۳</strong></div>
+{% elif k=='new' %}
+<div class="mockPaper"><b>{{icon('credit-card')}} چک دریافتی <em>کاغذی</em></b><strong>۲۴٬۵۰۰٬۰۰۰ <small>ریال</small></strong><div>سررسید <bdi>۱۴۰۵/۱۱/۱۲</bdi></div></div>
+{% elif k=='status' %}<div class="mockPaper"><b>{{icon('arrow-left-right')}} تغییر وضعیت</b><div class="transitionRow">در انتظار وصول {{icon('arrow-left')}} <em>{{icon('check')}} وصول‌شده</em></div></div>
+{% elif k=='alerts' %}<div class="mockPaper"><b>{{icon('bell')}} یادآوری سررسید</b><div class="dates">{% for n in ['۷ روز','۳ روز','۱ روز','موعد'] %}<em>{{n}}</em>{% endfor %}</div></div>
+{% elif k=='backup' %}<div class="little"><b>{{icon('files')}} نسخه پشتیبان</b><strong>ZIP</strong></div>{{icon('arrow-left')}}<div class="little focusCard"><b>ربات تیسا</b>{{icon('send')}}</div>
+{% elif k=='search' %}<div class="mockPaper"><b>{{icon('search')}} ۳۵۲۷۰۱ <em>{{icon('list-filter')}} دریافتی</em></b><div>شرکت بهین <bdi>۳۵۲۷۰۱</bdi></div></div>
+{% elif k=='people' %}<div class="mockPaper"><b>{{icon('folders')}} پروژه صبا <em>۳ چک</em></b><div>{{icon('user-round')}} مریم رضایی <bdi>۲ چک</bdi></div></div>
+{% elif k=='reports' %}<div class="mockPaper"><b>{{icon('printer')}} چک‌یار تیسا <em>PDF</em></b><div>جمع (ریال) <bdi>۲۴٬۵۰۰٬۰۰۰</bdi></div></div>
+{% elif k=='telegram' %}<div class="mockPaper"><b>{{icon('send')}} ربات تلگرام <em>متصل</em></b><div>گزارش روزانه <bdi>۰۸:۳۰</bdi></div></div>
+{% elif k=='restore' %}<div class="mockPaper"><b>{{icon('history')}} بازگردانی <em>ZIP</em></b><div>{{icon('rotate-ccw')}} انتخاب نسخه <bdi>۱۴۰۵/۱۰/۰۷</bdi></div></div>
+{% endif %}
+</div>
+{% endmacro %}

@@ -102,7 +102,7 @@ def db(uid=None):
     c.create_function("norm", 1, norm)
     try:
         version = c.execute("pragma user_version").fetchone()[0]
-        if version == 23:
+        if version == (25 if uid is None else 23):
             pass
         elif uid is None:
             c.executescript("""create table if not exists users(id text primary key,email text unique not null,pw text,sub text unique,name text default '',ver integer default 0,chat integer unique,pair text unique,expiry int,mode text,schedule text default 'روزانه',last int default 0,alerts int default 1);
@@ -111,7 +111,12 @@ def db(uid=None):
    create table if not exists onboarding(uid text primary key references users(id) on delete cascade);
    create table if not exists codes(email text, purpose text, token text,expires integer,tries int,primary key(email,purpose));
    create table if not exists limits(k text primary key,n integer,until int);
-   create table if not exists offsets(id int primary key,val int);pragma user_version=23;""")
+   create table if not exists offsets(id int primary key,val int);
+   create table if not exists mute_zip(uid text primary key references users(id) on delete cascade);
+   create table if not exists outbox(name text primary key, uid text references users(id) on delete cascade, chat integer, due integer, tries integer default 0);
+   create trigger if not exists discard_zip after update of chat on users when new.chat is not old.chat begin delete from outbox where uid=old.id; end;
+   create trigger if not exists silence_zip after insert on mute_zip begin delete from outbox where uid=new.uid; end;
+   pragma user_version=25;""")
         else:
             c.executescript("""create table if not exists submissions(key text primary key,cid text);create table if not exists pics(hash text primary key,original blob,preview blob);
    create table if not exists checks(id text primary key,kind text,owner text,medium text,num text,sayad text,amount integer check(amount>0),issued text,due text,person text,phone text,project text,note text,status text,recipient text,alerts text,pic text references pics(hash),history text,rev text);
@@ -356,7 +361,21 @@ def archives(uid):
     return sorted(home.glob(uid + "-*.zip"), reverse=True)
 
 
-def backup(uid):
+def zip_enabled(uid):
+    with db() as c:
+        return not one(c,'select 1 from mute_zip where uid=?',uid)
+
+
+def backup(uid, notify=True):
+    u = user(uid) if notify else None
+    path = build_zip(uid)
+    if u and u['chat'] and env('BOT_TOKEN'):
+        with db() as c:
+            c.execute("insert into outbox(name,uid,chat,due) select ?,id,chat,0 from users where id=? and chat=? and not exists(select 1 from mute_zip where uid=users.id)", (path.name,uid,u['chat']))
+    return path
+
+
+def build_zip(uid):
     tmp = home / (ident() + ".tmp")
     dest = home / (uid + "-" + str(time.time_ns()) + ".zip")
     try:
@@ -410,7 +429,7 @@ def backup(uid):
         tmp.unlink(missing_ok=True)
 
 
-def restore(uid, file):
+def restore(uid, file, protect=False, chat=None):
     try:
         with zipfile.ZipFile(file) as z:
             if (
@@ -432,6 +451,11 @@ def restore(uid, file):
                     raise ValueError()
             with db(uid) as c:
                 c.execute("begin immediate")
+                if protect:
+                    # WAL readers can snapshot the last commit under this writer lock.
+                    backup(uid)
+                if chat is not None and user(uid)['chat'] != chat:
+                    raise ValueError()
                 c.execute("delete from submissions")
                 c.execute("delete from checks")
                 c.execute("delete from pics")
