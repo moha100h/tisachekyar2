@@ -1,0 +1,16 @@
+127.0.0.1 - - [28/Dec/2026 10:31:08] "GET /signup HTTP/1.1" 200 -
+127.0.0.1 - - [28/Dec/2026 10:31:08] "GET /static/style.css?v=231 HTTP/1.1" 200 -
+127.0.0.1 - - [28/Dec/2026 10:31:08] "GET /static/app.js?v=231 HTTP/1.1" 200 -
+127.0.0.1 - - [28/Dec/2026 10:31:08] "GET /static/icons.svg HTTP/1.1" 200 -
+127.0.0.1 - - [28/Dec/2026 10:31:08] "GET /static/Vazirmatn-Bold.ttf HTTP/1.1" 200 -
+127.0.0.1 - - [28/Dec/2026 10:31:08] "GET /static/Vazirmatn-Regular.ttf HTTP/1.1" 200 -
+127.0.0.1 - - [28/Dec/2026 10:31:09] "[32mPOST /signup HTTP/1.1[0m" 302 -
+127.0.0.1 - - [28/Dec/2026 10:31:09] "GET /login HTTP/1.1" 200 -
+127.0.0.1 - - [28/Dec/2026 10:31:09] "[36mGET /static/style.css?v=231 HTTP/1.1[0m" 304 -
+127.0.0.1 - - [28/Dec/2026 10:31:09] "[36mGET /static/app.js?v=231 HTTP/1.1[0m" 304 -
+127.0.0.1 - - [28/Dec/2026 10:31:09] "[36mGET /static/icons.svg HTTP/1.1[0m" 304 -
+127.0.0.1 - - [28/Dec/2026 10:31:10] "GET /forgot HTTP/1.1" 200 -
+127.0.0.1 - - [28/Dec/2026 10:31:10] "[36mGET /static/style.css?v=231 HTTP/1.1[0m" 304 -
+127.0.0.1 - - [28/Dec/2026 10:31:10] "[36mGET /static/app.js?v=231 HTTP/1.1[0m" 304 -
+127.0.0.1 - - [28/Dec/2026 10:31:10] "[36mGET /static/icons.svg HTTP/1.1[0m" 304 -
+PASS signup duplicate -> login notice -> recovery 390px

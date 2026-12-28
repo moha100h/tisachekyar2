@@ -9,8 +9,65 @@ buttons = [
     ["گزارش", "فاکتور PDF"],
     ["گزارش روزانه", "قطع اتصال"],
 ]
-keyboard = {"keyboard": buttons, "resize_keyboard": True, "is_persistent": True}
+icons='📥 📤 ⏳ 🔴 🔍 🔢 📊 📄 🕘 🔌'.split()
+labels={icon+' '+name:name for icon,name in zip(icons,sum(buttons,[]))}
+styles=['success','primary',None,'danger',None,None,'primary',None,None,None]
+keys=[dict(text=k,**({'style':style} if style else {})) for k,style in zip(labels,styles)]
+keyboard={'keyboard':[keys[i:i+2] for i in range(0,len(keys),2)],'resize_keyboard':True,'is_persistent':True,'input_field_placeholder':'انتخاب گزینه یا جست‌وجوی چک'}
 
+def btn(text,data,style='primary'):
+    return dict(text=text,callback_data=data,style=style)
+
+def inline(*groups):
+    return {'inline_keyboard':list(groups)}
+
+# Short lived, account-bound references; search terms never enter callback data.
+views={}
+def remember(uid,chat,kind,value):
+    ts=time.monotonic()
+    while views and (len(views)>=2048 or next(iter(views.values()))[0]<=ts):
+        views.pop(next(iter(views)))
+    key=ident()[:20]
+    views[key]=(ts+(90 if kind=='unlink' else 900),uid,chat,kind,value)
+    return key
+
+def recall(uid,chat,kind,key):
+    item=views.get(key)
+    if item and item[0]>time.monotonic() and item[1:4]==(uid,chat,kind):
+        return item[4]
+
+def listing(uid,chat,f,page=1,key=None,mid=None):
+    rs,count,totals,page,pages=rows(uid,f,page,size=5)
+    if not count: return tell(chat,'چکی با این مشخصات پیدا نشد. جست‌وجوی دیگری امتحان کنید.')
+    title=f.get('kind') or {'late':'سررسید گذشته','near':'نزدیک سررسید'}.get(f.get('time'),'نتیجه جست‌وجو')
+    text=[f'{title}  •  {fa(count)} چک  |  صفحه {fa(page)} از {fa(pages)}',f'جمع مبلغ: {money(sum(totals))} ریال']
+    actions=[]
+    for i,r in enumerate(rs,1):
+        text.append('\n'+fa(i)+' • '+line(r))
+        actions.append([btn(f"{fa(i)}  ·  {r['person'][:18]}  |  {fa(r['num'][:20])}",'show:'+r['id'],'success' if r['kind']==kinds[0] else 'primary')])
+    if pages>1:
+        key=key or remember(uid,chat,'page',f)
+        actions.append([btn(label,f'page:{key}:{n}') for label,n in [('قبلی',page-1),('بعدی',page+1)] if 1<=n<=pages])
+    if user(uid)['chat']!=chat: return
+    menu=inline(*actions)
+    body='\n'.join(text)
+    if mid:
+        try:
+            return api('editMessageText',chat_id=chat,message_id=mid,text=body,reply_markup=json.dumps(menu,ensure_ascii=False))
+        except RuntimeError:
+            pass
+    return tell(chat,body,menu)
+
+
+def report(uid,chat):
+    with db(uid) as c:
+        stats=c.execute('select kind,status,count(*),exact_sum(amount) from checks group by kind,status').fetchall()
+    if not stats: return tell(chat,'هنوز چکی ثبت نشده است.')
+    out=['📊 چک‌یار تیسا  |  '+fa(today()),'مبلغ‌ها به ریال']
+    for k in kinds+statuses:
+        part=[x for x in stats if k in x[:2]]
+        out.append(f'{k}: {fa(sum(x[2] for x in part))} چک • {money(sum(int(x[3]) for x in part))}')
+    return tell(chat,'\n'.join(out),inline([btn('📥 دریافتی','list:0','success'),btn('📤 پرداختی','list:1')],[btn('⏳ نزدیک سررسید','list:2'),btn('معوق','list:3','danger')]))
 
 def api(method, files=None, **data):
     r = requests.post(
@@ -43,7 +100,7 @@ def line(r):
 
 def handle(update):
     cb = update.get("callback_query")
-    m = cb["message"] if cb else update.get("message", {})
+    m = cb.get("message",{}) if cb else update.get("message", {})
     ch = m.get("chat", {})
     chat = ch.get("id")
     if ch.get("type") != "private" or chat != (cb or m).get("from", {}).get("id"):
@@ -51,11 +108,12 @@ def handle(update):
     if cb:
         api("answerCallbackQuery", callback_query_id=cb["id"])
     t = m.get("text", "").strip()
-    action = cb["data"] if cb else ""
+    t=labels.get(t,t)
+    action = cb.get("data","") if cb else ""
     with db() as c:
         c.execute("begin immediate")
         u = one(c, "select * from users where chat=?", chat)
-        if not u and t.startswith("/start "):
+        if not cb and not u and t.startswith("/start "):
             c.execute(
                 "update users set chat=?,pair=null where pair=? and expiry>? and chat is null",
                 (chat, digest(t[7:].strip().encode()), int(time.time())),
@@ -77,11 +135,34 @@ def handle(update):
     f = {}
     if cb:
         op, _, cid = action.partition(":")
+        if op=='page':
+            key,_,n=cid.partition(':')
+            query=recall(uid,chat,'page',key)
+            if not query or not re.fullmatch('[0-9]{1,9}',n):
+                return tell(chat,'مهلت مرور تمام شد. فهرست را دوباره باز کنید.')
+            return listing(uid,chat,query,int(n),key,m.get('message_id'))
+        if op=='list' and cid in ('0','1','2','3'):
+            return listing(uid,chat,[{'kind':kinds[0]},{'kind':kinds[1]},{'time':'near'},{'time':'late'}][int(cid)])
+        if op in ('unlink','cancel'):
+            if not recall(uid,chat,'unlink',cid): return tell(chat,'این درخواست دیگر معتبر نیست.')
+            views.pop(cid,None)
+            if op=='cancel': return tell(chat,'اتصال حفظ شد.')
+            with db() as c:
+                c.execute('update users set chat=null,pair=null,mode=null where id=? and chat=?',(uid,chat))
+            return tell(chat,'اتصال قطع شد.',{'remove_keyboard':True})
+        if op=='clock' and cid in ('08:00','12:00','18:00','off'):
+            d=daily_pref(uid)
+            configure_daily(uid,chat,cid if cid!='off' else (d['at'] if d else '08:00'),cid!='off',bool(d and d['archive']))
+            with db() as c: c.execute('update users set mode=null where id=? and chat=?',(uid,chat))
+            return tell(chat,'گزارش روزانه خاموش شد.' if cid=='off' else 'گزارش روزانه ساعت '+fa(cid)+' به وقت تهران فعال شد.')
+        if op not in ('show','pdf','pic'): return
         r = get(uid, cid)
         if not r:
             return tell(chat, "چک پیدا نشد.")
         if op == "pdf":
-            return document(chat, "Tisa.pdf", pdf([r]))
+            data=pdf([r])
+            if user(uid)["chat"]==chat: return document(chat,"Tisa.pdf",data)
+            return
         if op == "pic":
             with db(uid) as c:
                 b = one(c, "select preview from pics where hash=?", r["pic"])
@@ -96,9 +177,9 @@ def handle(update):
             + f"\nصیادی: {fa(r['sayad'])}\nصدور: {fa(r['issued'])} • {r['medium']} • {r['owner']}\nموبایل: {fa(r['phone'])}\nپروژه: {r['project']}\nواگذاری: {r['recipient']}\n{r['note']}",
             {
                 "inline_keyboard": [
-                    [{"text": "فاکتور PDF", "callback_data": "pdf:" + cid}]
+                    [{"text": "📄 فاکتور PDF", "style":"primary", "callback_data": "pdf:" + cid}]
                     + (
-                        [{"text": "تصویر", "callback_data": "pic:" + cid}]
+                        [{"text": "🖼 تصویر", "style":"success", "callback_data": "pic:" + cid}]
                         if r["pic"]
                         else []
                     )
@@ -106,15 +187,14 @@ def handle(update):
             },
         )
     if t == "قطع اتصال":
-        with db() as c:
-            c.execute("update users set chat=null,pair=null,mode=null where id=? and chat=?", (uid,chat))
-        return tell(chat, "اتصال قطع شد.", {"remove_keyboard": True})
-    if t.startswith("/start"):
-        return tell(chat, "به چک‌یار تیسا خوش آمدید. یک گزینه انتخاب کنید.")
+        key=remember(uid,chat,'unlink',True)
+        return tell(chat,'با قطع اتصال، هشدار و گزارش روزانه متوقف می‌شوند. ادامه می‌دهید؟',inline([btn('انصراف','cancel:'+key),btn('قطع اتصال','unlink:'+key,'danger')]))
+    if t.startswith("/start") or t=="/menu":
+        return tell(chat, "چک‌یار تیسا  |  دفتر چک شما\nگزینه‌ای را انتخاب کنید یا نام شخص و شماره چک را مستقیم بنویسید.")
     if t == 'گزارش روزانه':
         d=daily_pref(uid)
         state='فعال • '+fa(d['at']) if d and d['enabled'] else 'خاموش'
-        return tell(chat,'گزارش روزانه: '+state+'\nبرای فعال‌سازی یا تغییر ساعت، زمان تهران را مثل ۰۸:۳۰ بفرستید. برای لغو بنویسید «خاموش». ارسال پشتیبان فقط از تنظیمات پنل فعال می‌شود.')
+        return tell(chat,'گزارش روزانه: '+state+'\nبرای فعال‌سازی یا تغییر ساعت، زمان تهران را مثل ۰۸:۳۰ بفرستید. برای لغو بنویسید «خاموش». ارسال پشتیبان فقط از تنظیمات پنل فعال می‌شود.',inline([btn(fa(x),'clock:'+x) for x in ('08:00','12:00','18:00')],[btn('خاموش کردن گزارش','clock:off','danger')]))
     if mode == 'گزارش روزانه' and t not in sum(buttons,[]):
         d=daily_pref(uid)
         if t=='خاموش':
@@ -139,46 +219,19 @@ def handle(update):
     elif t in buttons[1]:
         f = {"time": "near" if t == buttons[1][0] else "late"}
     elif t not in buttons[3]:
-        if not mode or not t:
-            return tell(chat, "از منو انتخاب کنید.")
-        f = {"q" if mode == "جستجو" else "sayad": t}
-    rs = rows(uid, f)
-    if not rs:
-        return tell(chat, "چکی پیدا نشد.")
-    if t == "فاکتور PDF":
-        return document(chat, "Tisa.pdf", pdf(rs))
-    if t == "گزارش":
-        return tell(
-            chat,
-            "گزارش چک‌ها • "
-            + fa(today())
-            + "\n"
-            + "\n".join(
-                f"{k}: {fa(len(a))} چک، {money(sum(x['amount'] for x in a))} ریال"
-                for k in kinds + statuses
-                for a in [[x for x in rs if k in (x["kind"], x["status"])]]
-            ),
-        )
-    for i in range(0, len(rs), 8):
-        if user(uid)["chat"] != chat:
-            return
-        chunk = rs[i : i + 8]
-        tell(
-            chat,
-            "\n\n".join(line(x) for x in chunk),
-            {
-                "inline_keyboard": [
-                    [
-                        {
-                            "text": "مشاهده چک " + fa(x["num"]),
-                            "callback_data": "show:" + x["id"],
-                        }
-                    ]
-                    for x in chunk
-                ]
-            },
-        )
-        time.sleep(1.1)
+        if not t or t.startswith('/') or len(t)>120: return tell(chat,'از منو انتخاب کنید یا عبارت کوتاه‌تری بنویسید.')
+        if mode=='جستجوی صیادی' and not re.fullmatch('[0-9]{16}',norm(t)):
+            with db() as c: c.execute('update users set mode=? where id=? and chat=?',(mode,uid,chat))
+            return tell(chat,'شناسه باید دقیقاً ۱۶ رقم باشد. دوباره بفرستید.')
+        f={'sayad' if mode=='جستجوی صیادی' else 'q':t}
+    if t=='گزارش': return report(uid,chat)
+    if t=='فاکتور PDF':
+        rs=rows(uid,{})
+        if not rs: return tell(chat,'هنوز چکی ثبت نشده است.')
+        data=pdf(rs)
+        if user(uid)['chat']==chat: return document(chat,'Tisa.pdf',data)
+        return
+    return listing(uid,chat,f)
 
 
 def poll():
@@ -269,8 +322,16 @@ def tick(task):
                     with db() as c:
                         c.execute("update users set last=? where id=?", (ts, uid))
             elif u["alerts"] and u["chat"] and env("BOT_TOKEN") and now().hour >= 8:
-                for r in rows(uid, {"time": "near"}):
-                    d = days(r["due"])
+                clock=now()
+                with db(uid) as con:
+                    pending=[]
+                    for d in sorted(periods):
+                        due=jal(clock+jd.timedelta(days=d))
+                        pending.extend((d,r) for r in con.execute("""select id,rev,due,kind,person,num,amount,status,alerts from checks
+                            where status=? and due=? and instr(','||alerts||',',?)>0
+                            and not exists(select 1 from sent where cid=checks.id and sent.due=checks.due and period=?)""",(statuses[0],due,f',{d},',d)))
+                for d,r in pending:
+                    if jal(now())!=jal(clock): break
                     key = (r["id"], r["due"], d)
                     if str(d) not in r["alerts"].split(","):
                         continue
@@ -291,7 +352,7 @@ def tick(task):
                             u["chat"],
                             ("سررسید امروز" if not d else fa(d) + " روز تا سررسید")
                             + "\n"
-                            + line(r),
+                            + line(r),inline([btn("مشاهده چک","show:"+r["id"])]),
                         )
                         c.execute("insert or ignore into sent values(?,?,?)", key)
                     time.sleep(1.1)

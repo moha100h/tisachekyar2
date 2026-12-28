@@ -1,3 +1,4 @@
+import zlib
 import os, sqlite3, uuid, json, hashlib, hmac, zipfile, io, time, re
 from pathlib import Path
 from datetime import datetime
@@ -278,7 +279,7 @@ def get(uid, cid):
         return one(c, "select * from checks where id=?", cid)
 
 
-def rows(uid, f, page=None):
+def rows(uid, f, page=None, size=40):
     q = "select * from checks where 1"
     p = []
     for k in ["id", "kind", "status", "person", "project", "recipient", "sayad", "num"]:
@@ -316,10 +317,10 @@ def rows(uid, f, page=None):
             sums = c.execute(q.replace('select *', 'select kind,count(*),exact_sum(amount)')+' group by kind',p).fetchall()
             count = sum(x[1] for x in sums)
             totals = {x[0]:int(x[2]) for x in sums}
-            pages = max(1,(count+39)//40)
+            pages = max(1,(count+size-1)//size)
             page = max(1,min(page,pages))
             cols = 'id,kind,amount,person,project,num,sayad,status,due'
-            res = c.execute(q.replace('select *','select '+cols)+' order by '+order+',rowid desc limit 40 offset ?',p+[(page-1)*40]).fetchall()
+            res = c.execute(q.replace('select *','select '+cols)+' order by '+order+',rowid desc limit ? offset ?',p+[size,(page-1)*size]).fetchall()
             return res,count,[totals.get(k,0) for k in kinds],page,pages
         res = c.execute(q + " order by " + order + ",rowid desc", p).fetchall()
     return res
@@ -361,7 +362,7 @@ def backup(uid):
     try:
         with (
             db(uid) as c,
-            zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, compresslevel=5) as z,
+            zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z,
         ):
             c.execute("begin")
             data = {"owner": uid, "v": 1}
@@ -370,7 +371,11 @@ def backup(uid):
                     dict(x)
                     for x in c.execute("select * from " + table + " order by rowid")
                 ]
-            raw = json.dumps(data, ensure_ascii=False).encode()
+            # Revision tokens are regenerated on every restore, never reused.
+            for row in data['checks']:
+                row.pop('rev', None)
+            raw = json.dumps(data, ensure_ascii=False, separators=(',',':')).encode()
+            expected = {row['pic'] for row in data['checks'] if row['pic']}
             if len(raw) > 64000000:
                 raise ValueError("حجم داده متنی بیش از ظرفیت بازیابی است؛ پشتیبان کامل سرور تهیه کنید.")
             prior = archives(uid)
@@ -379,18 +384,24 @@ def backup(uid):
                     with zipfile.ZipFile(prior[0]) as prev:
                         if (
                             prev.read("signature") == sign(raw).encode()
-                            and prev.testzip() is None
+                            and prev.read('data.json') == raw
+                            and sorted(prev.namelist()) == sorted(['data.json','signature',*expected])
+                            and all(digest(prev.read(h)) == h for h in expected)
                         ):
                             os.link(prior[0], dest)
                             for path in archives(uid)[12:]:
                                 path.unlink(missing_ok=True)
                             return dest
-                except (OSError, KeyError, zipfile.BadZipFile):
+                except (OSError, KeyError, zipfile.BadZipFile, RuntimeError, EOFError, zlib.error):
                     pass
             z.writestr("data.json", raw)
             z.writestr("signature", sign(raw))
             for h, b in c.execute("select hash,original from pics"):
+                if h not in expected: continue
+                if digest(b) != h: raise ValueError('تصویر اصلی ناسالم است.')
+                expected.remove(h)
                 z.writestr(h, b, zipfile.ZIP_STORED)
+            if expected: raise ValueError('تصویر اصلی پیدا نشد.')
         tmp.replace(dest)
         for path in archives(uid)[12:]:
             path.unlink(missing_ok=True)
