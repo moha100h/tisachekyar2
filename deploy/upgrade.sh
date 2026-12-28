@@ -1,0 +1,84 @@
+# Called from the self-contained update.sh only.
+appdir=/opt/tisa
+state=/etc/tisa
+data=/var/lib/tisa
+vault=/var/backups/tisa
+conf=/etc/nginx/sites-available/tisa
+[[ ! -e $state/pending ]] || fail 'Unfinished installation. Resume it first.'
+for f in "$state/key" "$state/tisa.env" "$appdir/app.py" "$appdir/venv/bin/python" "$appdir/core.py" "$data/accounts.db" "$conf"; do
+ [[ -s $f ]] || fail "Not a standard Tisa installation: $f missing. No changes."
+done
+[[ ! -L $appdir && ! -L $data && ! -L $state ]] || fail 'Custom paths not supported.'
+grep -Fxq "TISA_DATA=\"$data\"" "$state/tisa.env" || fail 'Custom database path. No changes.'
+grep -Fxq "TISA_SECRET=\"$(cat "$state/key")\"" "$state/tisa.env" || fail 'Key mismatch. No changes.'
+url=$(sed -n 's/^BASE_URL="\(https:\/\/[A-Za-z0-9.-]*\)"$/\1/p' "$state/tisa.env")
+[[ -n $url ]] || fail 'Check BASE_URL.'
+host=${url#https://}
+cmp -s requirements.txt "$appdir/requirements.txt" || fail 'Unexpected dependencies; manual review required.'
+units=(tisa tisa@alerts tisa@backup)
+if systemctl is-active --quiet tisa@bot; then units+=(tisa@bot); elif systemctl is-enabled --quiet tisa@bot; then fail 'Enabled bot is not running. Check it first.'; fi
+for unit in nginx "${units[@]}"; do systemctl is-active --quiet "$unit" || fail "Service not running: $unit"; done
+if [[ -f $appdir/.release ]] && [[ $(cat "$appdir/.release") == "$hash" ]]; then echo 'Already up to date: 2.2'; exit 0; fi
+umask 077
+install -d -m 700 "$vault"
+stamp=$(date -u +%Y%m%dT%H%M%SZ)-$$
+snap=$vault/$stamp
+mkdir "$snap"
+appsize=$(du -sb "$appdir" | cut -f1)
+dbsize=$(du -sb "$data" | cut -f1)
+freebytes(){ df -PB1 "$1" | awk 'END{print $4}'; }
+(( $(freebytes "$vault") > dbsize+2*appsize+134217728 && $(freebytes "$appdir") > appsize+67108864 )) || fail 'Insufficient free space for backup and staging.'
+next=$appdir.next-$stamp
+old=$appdir.old-$stamp
+stopped=0
+committed=0
+recover(){
+ rc=$?; trap - EXIT; set +e
+ if (( ! committed && stopped )); then
+  echo "Update interrupted. Restoring previous code. Backup directory: $snap" >&2
+  if [[ -d $old ]]; then
+   systemctl stop "${units[@]}"
+   if [[ -d $appdir ]]; then mv -T "$appdir" "$next" || exit 2; fi
+   mv -T "$old" "$appdir" || exit 2
+  fi
+  systemctl start "${units[@]}" || echo 'Manual service recovery required!' >&2
+ fi
+ rm -rf -- "$next" "$work"
+ exit "$rc"
+}
+trap recover EXIT
+trap 'exit 1' INT TERM HUP
+printf '[1/4] Checking staged release\n'
+install -d -m 755 "$next"
+cp -a "$appdir/venv" "$next/"
+cp -a app.py core.py worker.py restore_cli.py templates static requirements.txt deploy/preflight.py "$next/"
+printf '%s\n' "$hash" >"$next/.release"
+(cd "$next" && runuser -u tisa -- env BASE_URL="$url" PYTHONDONTWRITEBYTECODE=1 "$next/venv/bin/python" preflight.py --offline)
+printf '[2/4] Offline snapshot: %s\n' "$snap"
+printf '%s\n' "${units[@]}" >"$snap/services"
+stopped=1
+systemctl stop "${units[@]}"
+for unit in "${units[@]}"; do if systemctl is-active --quiet "$unit"; then fail "Still running: $unit"; fi; done
+tar --numeric-owner -cpf "$snap/full.tar" -C / "${data#/}" "${state#/}" "${appdir#/}" "${conf#/}" etc/systemd/system/tisa.service etc/systemd/system/tisa@.service
+(cd "$snap" && tar -tf full.tar >/dev/null && sha256sum full.tar >SHA256SUMS && sha256sum -c SHA256SUMS)
+sync -f "$snap/full.tar"
+echo '[3/4] Switching application only'
+mv -T "$appdir" "$old"
+mv -T "$next" "$appdir"
+systemctl start "${units[@]}"
+echo '[4/4] Checking HTTPS and services'
+ok=0
+for attempt in {1..15}; do
+ if curl -kfsS --noproxy '*' --max-time 5 --resolve "$host:443:127.0.0.1" "$url/login" >response 2>/dev/null && grep -q 'ورود به حساب' response; then ok=1;break; fi
+ sleep 1
+done
+(( ok )) || fail 'Login check failed.'
+for f in app.js style.css; do
+ curl -kfsS --noproxy '*' --max-time 10 --resolve "$host:443:127.0.0.1" "$url/static/$f" >response
+ cmp -s response "static/$f" || fail "Unexpected content: $f"
+done
+for unit in nginx "${units[@]}"; do systemctl is-active --quiet "$unit" || fail "Service check failed: $unit"; done
+committed=1
+rm -rf -- "$old"
+echo "TISA CHECKYAR 2.2 OK: $url"
+echo "Private offline backup: $snap/full.tar"

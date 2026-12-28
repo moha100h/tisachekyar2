@@ -1,21 +1,22 @@
-test_accounting_bounds (__main__.Test.test_accounting_bounds) ... ok
-test_archive_retention_cli (__main__.Test.test_archive_retention_cli) ... ok
-test_auth (__main__.Test.test_auth) ... ok
-test_backup (__main__.Test.test_backup) ... ok
-test_bot (__main__.Test.test_bot) ... ok
-test_date_limits (__main__.Test.test_date_limits) ... ok
-test_google_callback_mock (__main__.Test.test_google_callback_mock) ... ok
-test_order_and_legacy_history (__main__.Test.test_order_and_legacy_history) ... ok
-test_pdf (__main__.Test.test_pdf) ... ok
-test_photo_and_separation (__main__.Test.test_photo_and_separation) ... ok
-test_reminders (__main__.Test.test_reminders) ... ok
-test_repeat_and_stale (__main__.Test.test_repeat_and_stale) ... ok
-test_routes_status_search (__main__.Test.test_routes_status_search) ... ok
-test_schedule_limits (__main__.Test.test_schedule_limits) ... ok
-test_validate (__main__.Test.test_validate) ... ok
+test_accounting_bounds (test_system.Test.test_accounting_bounds) ... ok
+test_archive_retention_cli (test_system.Test.test_archive_retention_cli) ... ok
+test_auth (test_system.Test.test_auth) ... ok
+test_backup (test_system.Test.test_backup) ... ok
+test_bot (test_system.Test.test_bot) ... ok
+test_date_limits (test_system.Test.test_date_limits) ... ok
+test_google_callback_mock (test_system.Test.test_google_callback_mock) ... ok
+test_guide_and_bot_failure (test_system.Test.test_guide_and_bot_failure) ... ok
+test_order_and_legacy_history (test_system.Test.test_order_and_legacy_history) ... ok
+test_pdf (test_system.Test.test_pdf) ... ok
+test_photo_and_separation (test_system.Test.test_photo_and_separation) ... ok
+test_reminders (test_system.Test.test_reminders) ... ok
+test_repeat_and_stale (test_system.Test.test_repeat_and_stale) ... ok
+test_routes_status_search (test_system.Test.test_routes_status_search) ... ok
+test_schedule_limits (test_system.Test.test_schedule_limits) ... ok
+test_validate (test_system.Test.test_validate) ... ok
 
 ----------------------------------------------------------------------
-Ran 15 tests in 38.438s
+Ran 16 tests in 145.394s
 
 OK
 PDF dict_keys(['id']) 1

@@ -62,6 +62,10 @@ def photo():
 
 class Test(unittest.TestCase):
     def setUp(self):
+        remote = patch('requests.post')
+        self.addCleanup(remote.stop)
+        self.getme = remote.start()
+        self.getme.return_value.json.return_value = {'result':dict(is_bot=True, username='FixtureTisaBot')}
         self.uid = c.ident()
         self.client = web.app.test_client()
         with c.db() as db:
@@ -167,6 +171,9 @@ class Test(unittest.TestCase):
             a.get("/login")
             assert post(a, "/login", email=email, password=new).location == "/"
             if path == "/signup":
+                assert 'data-auto' in a.get('/').text
+                assert post(a,'/tour/done').json['done']
+                assert 'data-auto' not in a.get('/').text
                 post(a, "/logout")
                 a.get("/login")
         assert (
@@ -184,6 +191,7 @@ class Test(unittest.TestCase):
         }
         with patch.object(web, "google", google):
             assert a.get("/google/callback").location == "/"
+            assert "data-auto" in a.get("/").text
             assert b"g@example.org" in a.get("/").data
 
     def test_routes_status_search(self):
@@ -287,10 +295,22 @@ class Test(unittest.TestCase):
                 if os.getenv("TEST_OUT"):
                     Path(os.getenv("TEST_OUT"), "many.pdf").write_bytes(b)
 
+    def test_guide_and_bot_failure(self):
+        a = self.client
+        assert 'data-auto' not in a.get('/').text
+        assert a.post('/tour/done').status_code == 400
+        self.getme.side_effect = __import__('requests').Timeout()
+        post(a,'/pair')
+        page = a.get('/settings').text
+        assert '/start ' in page and 'https://t.me/' not in page
+        assert '/start ' not in a.get('/settings').text
+
     def test_bot(self):
         a = self.client
         r = post(a, "/pair")
-        token = re.search(r"/start ([\w-]+)", a.get(r.location).text)[1]
+        page = a.get(r.location).text
+        token = re.search(r"/start ([\w-]+)", page)[1]
+        assert 'https://t.me/FixtureTisaBot?start=' + token in page
         cid = c.save(self.uid, seed(), image=photo())
         event = {"from": {"id": 91}, "chat": {"type": "private", "id": 91}}
         with patch.object(w, "api") as api, patch.object(w.time, "sleep"):
@@ -303,6 +323,8 @@ class Test(unittest.TestCase):
                 "فاکتور PDF",
             ]:
                 w.handle({"message": dict(event, text=t)})
+                if t.startswith('/start '):
+                    assert 'باز کردن ربات در تلگرام' in a.get('/settings').text
             assert c.user(self.uid)["chat"] == 91 and api.call_args.kwargs["files"][
                 "document"
             ][1].startswith(b"%PDF")

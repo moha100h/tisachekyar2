@@ -93,6 +93,7 @@ def db(uid=None):
     try:
         if uid is None:
             c.executescript("""create table if not exists users(id text primary key,email text unique not null,pw text,sub text unique,name text default '',ver integer default 0,chat integer unique,pair text unique,expiry int,mode text,schedule text default 'روزانه',last int default 0,alerts int default 1);
+   create table if not exists onboarding(uid text primary key references users(id) on delete cascade);
    create table if not exists codes(email text, purpose text, token text,expires integer,tries int,primary key(email,purpose));
    create table if not exists limits(k text primary key,n integer,until int);
    create table if not exists offsets(id int primary key,val int);""")

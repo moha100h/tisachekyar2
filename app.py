@@ -188,9 +188,10 @@ def auth(mode):
                     sign((email + purpose + norm(f.get("code", ""))).encode()),
                 ):
                     if purpose == "signup":
+                        new_id = ident()
                         c.execute(
                             "insert or ignore into users(id,email,pw) values(?,?,?)",
-                            (ident(), email, pw),
+                            (new_id, email, pw),
                         )
                     else:
                         c.execute(
@@ -198,6 +199,8 @@ def auth(mode):
                             (pw, email),
                         )
                     valid = c.execute("select changes()").fetchone()[0]
+                    if valid and purpose == "signup":
+                        c.execute("insert into onboarding values(?)", (new_id,))
                     c.execute("delete from codes where email=?", (email,))
                 else:
                     c.execute(
@@ -282,6 +285,7 @@ def callback():
                 "insert into users(id,email,sub) values(?,?,?)", (ident(), email, sub)
             )
             u = one(c, "select * from users where sub=?", sub)
+            c.execute("insert into onboarding values(?)", (u["id"],))
     return login(u)
 
 
@@ -336,6 +340,8 @@ def index():
         and v
     }
     if page == "home":
+        with db() as c:
+            show_tour = bool(one(c, "select 1 from onboarding where uid=?", uid))
         with db(uid) as c:
             c.execute("begin")
             allrows = c.execute("select kind,amount,status,due from checks").fetchall()
@@ -350,7 +356,7 @@ def index():
         return render_template(
             "index.html",
             page=page,
-            recent=recent,
+            show_tour=show_tour, recent=recent,
             near=near,
             total=len(allrows),
             late=sum(d < 0 for d in offsets),
@@ -490,6 +496,28 @@ def bill():
     )
 
 
+@app.post("/tour/done")
+def tour_done():
+    with db() as c:
+        c.execute("delete from onboarding where uid=?", (g.u["id"],))
+    return {"done": True}
+
+
+def bot_name():
+    import requests
+    if not env("BOT_TOKEN"):
+        return None
+    try:
+        r = requests.post("https://api.telegram.org/bot" + env("BOT_TOKEN") + "/getMe",
+                          timeout=(2, 3), allow_redirects=False)
+        info = r.json()["result"]
+        if r.ok and info.get("is_bot") and re.fullmatch(r"[A-Za-z0-9_]{5,32}", info["username"]):
+            return info["username"]
+    except (requests.RequestException, KeyError, ValueError, TypeError, AttributeError):
+        pass
+    return None
+
+
 @app.route("/settings", methods=["GET", "POST"])
 def settings():
     uid = g.u["id"]
@@ -524,7 +552,10 @@ def settings():
         )
         for p in archives(uid)
     ]
-    return render_template("settings.html", files=files, page="settings")
+    code = session.pop("tg_code", "")
+    if g.u["chat"] or not g.u["pair"] or g.u["expiry"] <= time.time() or digest(code.encode()) != g.u["pair"]:
+        code = ""
+    return render_template("settings.html", files=files, page="settings", handle=bot_name(), code=code)
 
 
 @app.post("/password")
@@ -552,9 +583,8 @@ def pair():
             "update users set pair=?,expiry=? where id=? and chat is null",
             (digest(key.encode()), int(time.time()) + 300, g.u["id"]),
         )
-    flash("این دستور خصوصی را ظرف ۵ دقیقه فقط برای ربات خودتان بفرستید:")
-    flash("/start " + key)
-    return redirect("/settings")
+    session["tg_code"] = key
+    return redirect("/settings#telegram")
 
 
 @app.post("/unlink")

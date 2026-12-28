@@ -5,7 +5,3 @@ PASS simulated setup: bad-port
 PASS simulated setup: bad-domain
 PASS simulated setup: existing
 PASS simulated setup: unit-failure
-No broken requirements found.
-SQLite, WebP, restore, PDF and login OK
-SQLite, WebP, restore, PDF and login OK
-PASS two-worker Gunicorn with production host and login page
