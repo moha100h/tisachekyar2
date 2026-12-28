@@ -1,9 +1,9 @@
-[2026-12-28 09:52:13 +0000] [2924] [INFO] Starting gunicorn 27.0.1
-[2026-12-28 09:52:13 +0000] [2924] [INFO] Listening at: http://127.0.0.1:8724 (2924)
-[2026-12-28 09:52:13 +0000] [2924] [INFO] Using worker: sync
-[2026-12-28 09:52:13 +0000] [2954] [INFO] Booting worker with pid: 2954
-[2026-12-28 09:52:13 +0000] [2957] [INFO] Booting worker with pid: 2957
-[2026-12-28 09:52:14 +0000] [2924] [INFO] Control socket listening at /workspace/.gunicorn/gunicorn.ctl
+[2026-12-28 10:26:19 +0000] [1122] [INFO] Starting gunicorn 27.0.1
+[2026-12-28 10:26:19 +0000] [1122] [INFO] Listening at: http://127.0.0.1:8724 (1122)
+[2026-12-28 10:26:19 +0000] [1122] [INFO] Using worker: sync
+[2026-12-28 10:26:19 +0000] [1159] [INFO] Booting worker with pid: 1159
+[2026-12-28 10:26:20 +0000] [1164] [INFO] Booting worker with pid: 1164
+[2026-12-28 10:26:20 +0000] [1122] [INFO] Control socket listening at /workspace/.gunicorn/gunicorn.ctl
 1280 PASS tour persistence, manual replay, skip and navigation
 1280 PASS add, validation, outside click, view, zoom, image download, status history, edit
 1280 PASS recovery after filter error and rapid typing
@@ -16,8 +16,8 @@
 390 PASS print window
 390 PASS six stats links, search, filters, sort, cancel, people, projects, report PDF
 390 PASS settings, backup, delete, restore
-[2026-12-28 09:56:34 +0000] [2924] [INFO] Handling signal: term
-[2026-12-28 09:56:34 +0000] [2954] [INFO] Worker exiting (pid: 2954)
-[2026-12-28 09:56:34 +0000] [2957] [INFO] Worker exiting (pid: 2957)
-[2026-12-28 09:56:35 +0000] [2924] [INFO] Shutting down: Master
+[2026-12-28 10:29:45 +0000] [1122] [INFO] Handling signal: term
+[2026-12-28 10:29:45 +0000] [1159] [INFO] Worker exiting (pid: 1159)
+[2026-12-28 10:29:45 +0000] [1164] [INFO] Worker exiting (pid: 1164)
+[2026-12-28 10:29:46 +0000] [1122] [INFO] Shutting down: Master
 PASS password, login, logout, no JS exceptions

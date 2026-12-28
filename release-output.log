@@ -1,0 +1,11 @@
+test_clock_unlink (__main__.Release.test_clock_unlink) ... ok
+test_compact (__main__.Release.test_compact) ... 1500 checks, no photos, old/new bytes: 75329 41949
+750 incoming checks, first page API calls: 1
+ok
+test_duplicate (__main__.Release.test_duplicate) ... ok
+test_paging (__main__.Release.test_paging) ... ok
+
+----------------------------------------------------------------------
+Ran 4 tests in 26.308s
+
+OK

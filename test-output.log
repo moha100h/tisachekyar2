@@ -21,7 +21,7 @@ test_schedule_limits (__main__.Test.test_schedule_limits) ... ok
 test_validate (__main__.Test.test_validate) ... ok
 
 ----------------------------------------------------------------------
-Ran 20 tests in 213.122s
+Ran 20 tests in 98.503s
 
 OK
 PDF dict_keys(['id']) 1

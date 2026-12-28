@@ -163,6 +163,12 @@ def emailof(v):
         raise ValueError("ایمیل معتبر وارد کنید.")
 
 
+def existing_account():
+    session.pop('pending',None)
+    flash('این ایمیل قبلاً ثبت شده است. وارد شوید یا رمز عبور را بازیابی کنید.')
+    return redirect('/login')
+
+
 @app.route("/<mode>", methods=["GET", "POST"])
 def auth(mode):
     if mode not in ["login", "signup", "forgot", "verify"]:
@@ -209,6 +215,10 @@ def auth(mode):
                         "update codes set tries=tries+1 where email=? and purpose=?",
                         (email, purpose),
                     )
+        if not valid and purpose == 'signup':
+            with db() as c:
+                if one(c,'select 1 from users where email=?',email):
+                    return existing_account()
         if not valid:
             flash("کد اشتباه یا منقضی است؛ در صورت نیاز کد تازه بگیرید.")
             return redirect("/verify")
@@ -223,6 +233,8 @@ def auth(mode):
         if u and u["pw"] and checkpw(u["pw"], f.get("password", "")):
             return login(u)
         raise ValueError("ایمیل یا رمز عبور درست نیست.")
+    if mode == 'signup' and u:
+        return existing_account()
     rate("otp" + email, 4, 900)
     session["pending"] = [email, mode]
     if bool(u) == (mode == "forgot"):
@@ -351,10 +363,10 @@ def index():
             late = one(c,"select count(*) from checks where status=? and due<?",statuses[0],start)[0]
             soon = one(c,"select count(*) from checks where status=? and due between ? and ?",statuses[0],start,end)[0]
             recent = c.execute(
-                "select * from checks order by rowid desc limit 6"
+                "select id,kind,person,project,num,sayad,status,due,amount from checks order by rowid desc limit 6"
             ).fetchall()
             near = c.execute(
-                "select * from checks where status=? and due between ? and ? order by due,rowid desc limit 6",
+                "select id,person,due,amount from checks where status=? and due between ? and ? order by due,rowid desc limit 6",
                 (statuses[0], today(), jal(now() + jd.timedelta(days=7))),
             ).fetchall()
         return render_template(
