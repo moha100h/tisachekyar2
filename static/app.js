@@ -385,3 +385,48 @@ popup.addEventListener("close", () => {
   if (pending && !busy) refresh();
   pending = false;
 });
+
+if ($('#tour')) {
+  const tour = $('#tour'), next = $('#forward'), prev = $('#previous'), skip = $('#skip');
+  const steps = [
+    ['به چک‌یار تیسا خوش آمدید', 'روی هر کارت داشبورد بزنید تا چک‌های همان بخش را ببینید. سررسیدهای این هفته و چک‌های عقب‌افتاده هم همین‌جا هستند.'],
+    ['اولین چک را ثبت کنید', 'روی «+» بزنید، دریافتی یا پرداختی را انتخاب کنید و مبلغ را به ریال بنویسید. تاریخ‌ها شمسی‌اند و می‌توانید عکس چک را هم اضافه کنید.'],
+    ['از ثبت تا وصول', 'در «لیست چک‌ها» نام شخص یا شماره صیادی را جست‌وجو کنید. با «تغییر وضعیت» وصول، واگذاری یا برگشت را ثبت کنید. تاریخچه در «مشاهده» می‌ماند.'],
+    ['سررسید را فراموش نکنید', 'در تنظیمات، ربات تلگرام را وصل کنید و هشدارها را فعال نگه دارید. برای هر چک می‌توانید ۷، ۳ و ۱ روز قبل و روز سررسید را انتخاب کنید.'],
+    ['گزارش و پشتیبان بگیرید', 'در «گزارش و چاپ» فهرست را فیلتر کنید و PDF بگیرید. زمان پشتیبان‌گیری را از تنظیمات انتخاب کنید. برای مرور دوباره راهنما، بالای صفحه روی «؟» بزنید.']
+  ];
+  let index = 0, saving = false;
+  function render(i) {
+    index = i;
+    $('#stepTitle').textContent = steps[i][0];
+    $('#stepText').textContent = steps[i][1];
+    $('#stepCount').textContent = `گام ${(i+1).toLocaleString('fa-IR')} از ۵`;
+    $('#progress').replaceChildren(...steps.map((_,j)=>{
+      const bar = document.createElement('i'); if(j<=i) bar.className='filled'; return bar;
+    }));
+    $$('#stepArt div').forEach((el,j)=> el.hidden = i !== j);
+    prev.hidden = i===0;
+    next.textContent = i===steps.length-1 ? 'پایان آموزش' : 'ادامه';
+    $('#tourError').textContent = '';
+    next.focus();
+  }
+  async function finish() {
+    if (saving) return;
+    if (!tour.hasAttribute('data-auto')) return tour.close();
+    saving = true;
+    next.disabled = skip.disabled = prev.disabled = true;
+    try {
+      const r = await fetch('/tour/done',{...options,method:'POST',body:new URLSearchParams({csrf:$('input',tour).value})});
+      if(!r.ok || !(await r.json()).done) throw Error();
+      tour.removeAttribute('data-auto'); tour.close();
+    } catch {
+      $('#tourError').textContent = 'ذخیره نشد. اتصال را بررسی و دوباره تلاش کنید.';
+    } finally { saving = next.disabled = skip.disabled = prev.disabled = false; }
+  }
+  $('#guide').onclick = () => { tour.showModal(); render(0); };
+  prev.onclick = () => render(index-1);
+  next.onclick = () => index===steps.length-1 ? finish() : render(index+1);
+  skip.onclick = finish;
+  tour.oncancel = e => { e.preventDefault(); finish(); };
+  if(tour.hasAttribute('data-auto')) $('#guide').click();
+}

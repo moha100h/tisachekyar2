@@ -1472,3 +1472,34 @@ aside .brand {
 [hidden] {
   display: none !important;
 }
+/* App navigation and first-run guide */
+.shell header{position:sticky;top:0;z-index:3;box-shadow:0 4px 18px #17191e05;background:#fffffff5;backdrop-filter:blur(14px)}
+#guide{font-size:19px;font-weight:700;border:1px solid #dedee3;border-radius:50%;width:38px;height:38px;color:#48484c}
+.dock{display:none}
+.tg{scroll-margin-top:100px;overflow-wrap:anywhere}
+.tg .address,.tg code{background:#f4f5f7;border-radius:10px;padding:10px;text-align:center;user-select:all;font-size:14px}
+.tg ol{margin:0;padding-inline-start:20px;line-height:2.1}
+.tg h2{display:flex;align-items:center;gap:8px}
+.tg button{width:100%}
+#tour{width:min(430px,92vw);border-radius:24px;padding:0}
+.ticket{background:#1b1c1f url(wave.svg) center/cover;color:var(--gold);padding:20px 26px 28px;font-weight:bold}
+#stepCount{font-size:13px;color:#fff}
+#stepArt>div{width:164px;height:78px;background:#f8dfaa;transform:rotate(-5deg);margin:23px auto 6px;border-radius:11px;box-shadow:-7px 7px 0 #fff4;display:flex;align-items:center;justify-content:space-evenly;color:#222}
+#stepArt svg{width:33px;height:33px}
+#stepArt span{height:32px;width:75px;border-block:3px solid #b69556;background:linear-gradient(#b69556,#b69556) right center/60% 3px no-repeat}
+.tourbody{padding:23px}.tourbody p{font-size:15px;color:#55565a;line-height:2;min-height:120px;margin:8px 0 19px}
+#progress{display:flex;gap:6px;margin-bottom:18px}#progress i{height:4px;flex:1;background:#ececf0;border-radius:5px}#progress .filled{background:#c4933b}
+#tourError{color:#a52332}.tourbody button{padding-inline:14px;min-height:45px}.tourbody .flex{gap:5px}#forward{min-width:95px}
+@media(max-width:970px){
+.shell{padding-bottom:calc(68px + env(safe-area-inset-bottom))}
+html{scroll-padding-bottom:104px;scroll-padding-top:78px}
+.dock{display:grid;grid-template-columns:repeat(5,1fr);position:fixed;z-index:3;bottom:0;left:0;right:0;padding:5px 4px calc(6px + env(safe-area-inset-bottom));background:#fff;border-top:1px solid #ebebed;box-shadow:0 -6px 27px #1b1c1f0c}
+.dock a{display:flex;flex-direction:column;align-items:center;justify-content:end;font-size:11px;gap:4px;color:#65666c;height:54px}
+.dock svg{width:22px;height:22px}
+.dock [aria-current]{color:#18191d;font-weight:bold}.dock [aria-current] svg{background:#ffedc8;width:51px;padding:4px;height:30px;border-radius:20px}
+.dock .quick svg{background:var(--gold);color:#18191d;width:48px;min-height:48px;padding:11px;border-radius:17px;box-shadow:0 0 0 5px white}
+.shell input:not([type=checkbox]):not([type=radio]),.shell textarea,.shell select{font-size:16px}
+#toast{bottom:calc(85px + env(safe-area-inset-bottom))}
+}
+@media(max-width:370px){header .gold{font-size:12px;padding-inline:7px}header h1{font-size:15px}.tourbody{padding:15px}.tourbody button{padding-inline:9px}}
+@media(prefers-reduced-motion:no-preference){dialog[open]{animation:rise .18s ease-out}@keyframes rise{from{transform:translateY(10px);opacity:.5}}}

@@ -126,7 +126,21 @@ with server() as testdir, sync_playwright() as pl:
         p.set_viewport_size(dict(width=width, height=850))
         p.goto(base + "/")
         wait(".metrics")
-        press("header .gold")
+        with sqlite3.connect(testdir / "accounts.db") as db:
+            db.execute('insert into onboarding values(?)',(uid,))
+        p.reload()
+        wait('#tour[open]')
+        shot('guide')
+        press('#forward'); press('#previous')
+        if width == 390:
+            press('#skip')
+        else:
+            for _ in range(5): press('#forward')
+        p.locator('#tour').wait_for(state='hidden')
+        p.reload(); assert not p.locator('#tour').is_visible()
+        press('#guide'); press('#skip')
+        print(width, 'PASS tour persistence, manual replay, skip and navigation', flush=True)
+        press('.dock .quick' if width==390 else 'header .gold')
         wait("#popup form")
         shot("create")
         fill("num", "۰۰۰۱۲۳۴")
