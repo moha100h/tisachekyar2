@@ -167,11 +167,26 @@ def security():
     return render_template('security.html',page='security',devices=devices,events=events,cfg=cfg,count=count)
 
 
+from ipaddress import ip_address
+
+@app.template_global()
+def key_issue():
+    site=urlsplit(base or request.host_url)
+    host=site.hostname or ''
+    try: ip_address(host)
+    except ValueError: pass
+    else: return 'با نشانی IP، حتی با HTTPS، نمی‌توان کلید ورود ساخت یا از آن استفاده کرد.'
+    if host=='localhost' and site.scheme in ('http','https'): return ''
+    if not base or site.scheme!='https' or '.' not in host:
+        return 'نشانی اصلی سامانه باید روی یک دامنه با HTTPS معتبر تنظیم شود.'
+    return ''
+
 @app.post('/credential/<op>')
 def credential(op):
     if op not in ('create','get','finish'):abort(404)
     origin=base or request.host_url.rstrip('/')
-    if not base and urlsplit(origin).hostname not in ('localhost','127.0.0.1'):raise ValueError('دامنه HTTPS لازم است.')
+    issue=key_issue()
+    if issue: raise ValueError(issue)
     server=Fido2Server(PublicKeyCredentialRpEntity(id=urlsplit(origin).hostname,name='Tisa Checkyar'),verify_origin=lambda x:x==origin)
     rate('passkey:'+str(request.headers.get('X-Real-IP',request.remote_addr)),40,600)
     if op!='finish':
@@ -285,11 +300,19 @@ def sendmail(email, code, mode="signup"):
     purpose = "بازیابی رمز عبور" if mode == "forgot" else "تأیید حساب کاربری"
     if mode=="security": purpose="تأیید هویت"
     msg["Subject"] = purpose + " | چک‌یار تیسا"
-    expiry="۵" if mode=="security" else "۱۰"
-    msg.set_content(f"چک‌یار تیسا • {purpose}\nکد یک‌بارمصرف: {code}\nاعتبار: {expiry} دقیقه. کد را در اختیار کسی نگذارید. اگر درخواست نداده‌اید، پیام را نادیده بگیرید.")
-    msg.add_alternative(render_template('security_email.html', purpose=purpose, code=code,expiry=expiry), subtype='html')
     if mode=='device':
-        msg.clear_content();msg.replace_header('Subject','ورود جدید به تیسا');msg.set_content('ورود از مرورگر جدید در '+code+'؛ اگر شما نبودید از بخش امنیت، همه نشست‌ها را ببندید و رمز خود را عوض کنید.')
+        from flask import has_request_context
+        ua=request.user_agent.string.lower() if has_request_context() else ''
+        device=next((name for tag,name in [('iphone','iPhone'),('ipad','iPad'),('android','Android'),('windows','Windows'),('macintosh','macOS'),('linux','Linux')] if tag in ua),'نامشخص')
+        browser=next((name for tag,name in [('edg','Edge'),('opr/','Opera'),('fxios','Firefox'),('firefox','Firefox'),('crios','Chrome'),('chrome','Chrome'),('safari','Safari')] if tag in ua),'نامشخص')
+        msg.replace_header('Subject','ورود از مرورگر جدید | چک‌یار تیسا')
+        when=fa(code)
+        msg.set_content(f'چک‌یار تیسا | ورود از مرورگر جدید در {when} به وقت تهران. دستگاه و مرورگر احتمالی: {device} / {browser}. اگر شما نبودید، از نشانی همیشگی وارد بخش امنیت شوید، نشست‌های ناشناس را ببندید و رمزتان را تغییر دهید.')
+        msg.add_alternative(render_template('device_email.html',when=when,device=device,browser=browser),subtype='html')
+    else:
+        expiry="۵" if mode=="security" else "۱۰"
+        msg.set_content(f"چک‌یار تیسا • {purpose}\nکد یک‌بارمصرف: {code}\nاعتبار: {expiry} دقیقه. کد را در اختیار کسی نگذارید. اگر درخواست نداده‌اید، پیام را نادیده بگیرید.")
+        msg.add_alternative(render_template('security_email.html', purpose=purpose, code=code,expiry=expiry), subtype='html')
     port = int(env("SMTP_PORT", "587"))
     ctx = ssl.create_default_context()
     with (

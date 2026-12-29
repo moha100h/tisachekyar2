@@ -10,7 +10,7 @@
 <label>قفل پس از بی‌فعالیتی<select name="idle">{% for x in [5,10,15,30,60] %}<option value="{{x}}" {{'selected' if cfg.idle==x}}>{{fa(x)}} دقیقه</option>{% endfor %}</select></label>
 <input type="hidden" name="op" value="save"><button>ذخیره تنظیمات امنیت</button>
 <h3>کلید ورود • {{fa(count)}} کلید</h3><small>در دستگاه‌های سازگار از تشخیص چهره، اثر انگشت یا قفل دستگاه استفاده کنید. اطلاعات زیستی به سرور منتقل نمی‌شود.</small>
-<button type="button" data-pass="create" class="gold">افزودن کلید ورود</button>
+{% if key_issue() %}<div class="keyInfo"><strong>چرا کلید ورود در دسترس نیست؟</strong><p>{{key_issue()}} برای Face ID یا اثر انگشت، سامانه را از دامنه یا زیردامنهٔ ثابت با گواهی معتبر باز کنید.</p><a href="#identity">تنظیم ورود دومرحله‌ای با ایمیل</a></div>{% else %}<button type="button" data-pass="create" class="gold">افزودن کلید ورود</button>{% endif %}
 {% if count %}<button type="button" class="light" data-op="keys">حذف همه کلیدها</button>{% endif %}
 {% if g.u.chat %}<h3>بازگردانی از تلگرام</h3><button type="button" class="light" data-op="grant">مجوز یک‌بارمصرف ۳ دقیقه‌ای</button>{% endif %}</form></section>
 <section class="panel stack"><h2>نشست‌های فعال</h2>{% for d in devices %}<div class="device"><b>{{'همین دستگاه' if d.sid==session.sid else 'دستگاه دیگر'}}</b><small dir="ltr">{{d.dev}}</small>{% if d.sid!=session.sid %}<form method="post">{{csrf()}}<input type="hidden" name="op" value="end"><input name="target" type="hidden" value="{{d.sid}}"><button class="light">قطع نشست</button></form>{% endif %}</div>{% endfor %}<form method="post" data-confirm="همه دستگاه‌ها خارج شوند؟">{{csrf()}}<input name="op" type="hidden" value="all"><button class="danger">خروج از همه دستگاه‌ها</button></form></section></div>

@@ -1,0 +1,7 @@
+/tmp/tmp.Ld7WugG2GZ/src.tar.gz: OK
+Archive and shell syntax OK. No changes made.
+PASS normal
+PASS bad-assets
+PASS bad-key
+PASS no-bot
+PASS legacy

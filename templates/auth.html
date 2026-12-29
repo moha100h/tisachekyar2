@@ -3,8 +3,8 @@
 <h2>سررسیدها را به‌موقع ببینید.</h2><p>ثبت، پیگیری و یادآوری چک‌های دریافتی و پرداختی</p></aside>
 <section><div class="mobile">{{brand()}}</div><h1>{{dict(login='ورود به حساب',signup='ساخت حساب',forgot='بازیابی رمز عبور',verify='تأیید ایمیل')[mode]}}</h1>
 <p>{{dict(login='برای دسترسی به دفتر چک، وارد شوید.',signup='پس از تأیید ایمیل، رمز عبور بسازید.',forgot='ایمیل حساب خود را برای دریافت کد وارد کنید.',verify='اگر ایمیل واجد شرایط باشد، کد تا ۱۰ دقیقه معتبر است.')[mode]}}</p>{{alerts()}}
-<form method="post" class="stack">{{csrf()}}{% if mode!='verify' %}<label>ایمیل<input type="email" dir="ltr" required name="email" placeholder="name@example.com" autocomplete="email"></label>{% endif %}
+<form method="post" class="stack">{{csrf()}}{% if mode!='verify' %}<label>ایمیل<input type="email" dir="ltr" required name="email" placeholder="name@example.com" autocomplete="{{'username' if mode=='login' else 'email'}}"></label>{% endif %}
 {% if mode=='login' %}<label>رمز عبور<input type="password" dir="ltr" name="password" required autocomplete="current-password"></label><a href="/forgot">رمز را فراموش کرده‌ام</a>{% elif mode=='verify' %}<label>کد شش‌رقمی<input required name="code" maxlength="6" inputmode="numeric" autocomplete="one-time-code"></label>{{passwords()}}{% endif %}
 <button>{{'ورود' if mode=='login' else 'تأیید و ذخیره' if mode=='verify' else 'ارسال کد تأیید'}}</button>
-{% if mode=='login' %}<button type="button" class="light" data-pass="get">ورود با کلید دستگاه</button>{% endif %}{% if google and mode=='login' %}<a class="btn light" href="/google/start">ورود با گوگل</a>{% endif %}</form>
+{% if mode=='login' and not key_issue() %}<button type="button" class="light" data-pass="get">ورود با کلید دستگاه</button>{% endif %}{% if google and mode=='login' %}<a class="btn light" href="/google/start">ورود با گوگل</a>{% endif %}</form>
 <p>{% if mode=='login' %}حساب ندارید؟ <a href="/signup">ثبت‌نام</a>{% else %}<a href="/login">بازگشت به ورود</a>{% endif %}</p></section></div>{% endblock %}

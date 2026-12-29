@@ -29,7 +29,7 @@ class Release(unittest.TestCase):
             post(a,'/forgot',email=self.email);self.assertEqual(mail.call_count,1)
     def test_paging(self):
         for i in range(12):c.save(self.uid,seed(i))
-        self.assertEqual(len(json.loads(self.msg('/menu')['reply_markup'])['keyboard']),7)
+        self.assertEqual(len(json.loads(self.msg('/menu')['reply_markup'])['keyboard']),3)
         self.api.reset_mock();r=self.msg('📥 دریافتی');self.assertEqual(self.api.call_count,1)
         self.assertIn('۶ چک',r['text']);n=self.menu(r)[-1][0]['callback_data'];self.assertLessEqual(len(n.encode()),64)
         r=self.tap(n);self.assertEqual(self.api.call_args.args[0],'editMessageText');self.assertIn('۲ از ۲',r['text'])

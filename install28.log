@@ -1,0 +1,7 @@
+PASS archive matches source, shell syntax, checksum and rejection of truncated file
+PASS simulated setup: ip
+PASS simulated setup: domain
+PASS simulated setup: bad-port
+PASS simulated setup: bad-domain
+PASS simulated setup: existing
+PASS simulated setup: unit-failure
