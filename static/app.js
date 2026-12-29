@@ -44,7 +44,8 @@ async function checked(url, opts = {}) {
       400: "فرم منقضی شده است. دوباره وارد شوید.",
     }[res.status];
     if (res.headers.get("content-type")?.includes("json"))
-      text = (await res.json()).error;
+      {const problem=await res.json();text=problem.error;
+      if(problem.review && opts.body instanceof FormData && confirm('پیش از ثبت بررسی کنید:\n'+text+'\n\nبا آگاهی از هشدارها ثبت شود؟')){opts.body.set('ack',problem.review);return checked(url,opts)}}
     throw Error(text || "درخواست انجام نشد. دوباره تلاش کنید.");
   }
   return res;
@@ -63,7 +64,7 @@ function cancel() {
     return;
   dirty = false;
   if (returnTo) {
-    const back = returnTo;
+    const back = returnTo || (op==="renew" ? "/check/"+result.id : null);
     returnTo = null;
     openSheet(back);
   } else popup.close();
@@ -116,7 +117,7 @@ async function openSheet(url) {
       returnTo = url.split("/").slice(0, 3).join("/");
     popup.replaceChildren(sheet);
     dirty = false;
-    setup(popup);
+    setup(popup); initParts30();
     if (!popup.open) popup.showModal();
     popup.scrollTop = 0;
   } catch (e) {
@@ -171,7 +172,7 @@ document.addEventListener("click", (e) => {
   } else if (e.target.closest(".burger")) { drawer.classList.add("animated"); side(true); }
   else if (e.target.id === "shade" || e.target.closest("#drawerClose")) side(false);
   else if (e.target.closest("[data-zoom]")) {
-    $("img", zoom).src = $("[data-zoom] img").src;
+    $("img", zoom).src = $("img",e.target.closest("[data-zoom]")).src;
     zoom.showModal();
   } else if (e.target.closest("#zoom button")) zoom.close();
   else if (e.target.closest("#zoom img")) zoom.classList.toggle("large");
@@ -223,7 +224,7 @@ async function refresh(url = location.href, partial = false) {
 document.addEventListener("input", (e) => {
   let el = e.target;
   if (el.closest("[data-save]")) dirty = true;
-  if (el.name === "amount") format(el);
+  if (/^amount[0-9]*$/.test(el.name) && el.type==="text") format(el);
   if (el.id === "lookup") {
     let count = 0;
     for (let row of $$(".directory")) {
@@ -262,6 +263,17 @@ document.addEventListener("change", (e) => {
 });
 function validate(f) {
   const data = new FormData(f);
+  if(f.dataset.save==='swap'){
+    let remaining=BigInt($('#balance30',f).dataset.total),size=0;
+    for(const n of data.getAll('row')){
+      const val=clean(data.get('amount'+n));
+      if(!/^\d{1,18}$/.test(val)||BigInt(val)===0n)throw Error('مبلغ هر جایگزین باید عدد صحیح مثبت باشد.');
+      remaining-=BigInt(val);const len=data.get('img'+n)?.size||0;size+=len;
+      if(len>12*1024**2)throw Error('هر تصویر باید حداکثر ۱۲ مگابایت باشد.');
+    }
+    if(remaining!==0n)throw Error('جمع جایگزین‌ها با اصل چک برابر نیست.');
+    if(size>=74*1024**2)throw Error('حجم کل تصاویر باید کمتر از ۷۴ مگابایت باشد.');
+  }
   if (
     data.has("amount") &&
     !/^(?!0+$)\d{1,18}$/.test(clean(data.get("amount")))
@@ -312,7 +324,7 @@ document.addEventListener("submit", async (e) => {
     if (busy) e.preventDefault();
     else {
       busy = true;
-      const b = $("button", f);
+      const b = $("button:not([type=button])", f);
       if (b) b.disabled = true;
     }
     return;
@@ -320,7 +332,7 @@ document.addEventListener("submit", async (e) => {
   e.preventDefault();
   if (busy) return;
   busy = true;
-  const b = $("button", f),
+  const b = $("button[type=submit]",f)||$("button:not([type=button])", f),
     text = b.textContent;
   b.disabled = true;
   b.textContent = "در حال پردازش…";
@@ -345,11 +357,12 @@ document.addEventListener("submit", async (e) => {
       message("نسخه پشتیبان ساخته شد.");
       return;
     }
-    const result = await res.json();
+    const result = await res.json();navigator.vibrate?.(10);
     try {
       localStorage.setItem("ledger-update", Date.now().toString());
     } catch {}
-    const msg = {
+    if(result.url){dirty=false;location.assign(result.url);return}
+    const msg = result.msg || {
       new: "چک ثبت شد.",
       edit: "تغییرات ذخیره شد.",
       status: "وضعیت چک تغییر کرد.",
@@ -360,7 +373,7 @@ document.addEventListener("submit", async (e) => {
       location.assign("/?sort=latest");
       return;
     }
-    const back = returnTo;
+    const back = returnTo || (op==="renew" ? "/check/"+result.id : null);
     returnTo = null;
     const newList = op === "new" && !$(".dash");
     const url = newList ? "/?page=ledger&sort=latest" : location.href;
@@ -430,10 +443,10 @@ if ($('#tour')) {
   const steps = [
     ['از داشبورد شروع کنید', 'روی «نزدیک سررسید» بزنید تا فقط چک‌های پیش رو را ببینید. هر کارت، فهرست مربوط به خودش را باز می‌کند.'],
     ['چک را با چند لمس ثبت کنید', 'دکمهٔ + را بزنید و نوع چک را انتخاب کنید. مبلغ را به ریال و تاریخ را شمسی بنویسید. عکس چک اختیاری است.'],
-    ['وضعیت چک را به‌روز کنید', 'در لیست چک‌ها، نام یا شماره صیادی را جست‌وجو کنید. «تغییر وضعیت» را بزنید؛ سابقهٔ هر تغییر در «مشاهده» می‌ماند.'],
+    ['وضعیت چک را به‌روز کنید', 'روی موبایل، کارت را به چپ برای ویرایش یا به راست برای وضعیت بکشید. در جزئیات، تعویض، تمدید و سوابق در دسترس‌اند.'],
     ['مبلغ‌ها را از دید دیگران پنهان کنید','چشم بالای صفحه عددها را به خط تیره تبدیل می‌کند. برای نمایش دوباره، چشم خط‌خورده را بزنید. عکس، فایل خروجی و ربات تغییری نمی‌کنند.'],
-    ['از تلگرام چک ثبت کنید','در تنظیمات، ربات را متصل کنید. در گفت‌وگوی خصوصی «ثبت چک» را بزنید. خلاصه را بررسی کنید؛ تا تأیید شما چکی ثبت نمی‌شود.'],
-    ['قبل از سررسید باخبر شوید', 'در تنظیمات، ربات تلگرام را متصل و هشدارها را روشن کنید. زمان یادآوری هر چک را در فرم خودش انتخاب کنید.'],
+    ['از تلگرام چک ثبت کنید','در ربات متصل، «ثبت چک» را بزنید. از دفتر چک و گزینه مدیریت می‌توانید چک را ویرایش، واگذار، وصول یا حذف کنید.'],
+    ['قبل از سررسید باخبر شوید', 'در تنظیمات، ربات تلگرام را متصل و هشدارها را روشن کنید. فاصله پیگیری و ساعات سکوت را در اعلان‌ها و تعویق هر چک را در جزئیات مشخص کنید.'],
     ['چند چک را یکجا ثبت کنید','از «ثبت گروهی» ردیف اضافه کنید یا الگوی اکسل را بگیرید. شماره‌ها را متن و مبلغ را ریال بنویسید. با خطای یک ردیف، هیچ چکی ثبت نمی‌شود.'],
     ['دسترسی به حساب را کنترل کنید','برای ورود دومرحله‌ای یا قفل خودکار به «امنیت» بروید. در «زباله‌دان» تا ۳۰ روز فرصت دارید چک حذف‌شده را برگردانید.'],
     ['یک نسخه نزد خودتان نگه دارید', 'در ربات از «حساب و راهنما»، «پشتیبان‌گیری» را بزنید. ارسال خودکار فایل‌های رمزگذاری‌شده را در تنظیمات مدیریت کنید. برای آموزش تصویری، «راهنما» را از منو باز کنید.']
@@ -476,3 +489,107 @@ if ($('#tour')) {
   tour.oncancel = e => { e.preventDefault(); finish(); };
   if(tour.hasAttribute('data-auto')) $('#guide').click();
 }
+function initParts30(){
+ const parts=$('#parts30'),out=$('#balance30');if(!parts)return;
+ let seq=0;
+ function total(){const items=[...parts.children];$('[data-more]').disabled=items.length>=12;items.forEach((row,i)=>{$('legend',row).textContent='چک جایگزین '+(i+1).toLocaleString('fa-IR');$('[data-cut]',row).disabled=items.length===1});let balance=BigInt(out.dataset.total);for(const el of $$('[name^=amount]',parts)){
+ const v=clean(el.value);if(!/^\d{1,18}$/.test(v)||BigInt(v)===0n){out.textContent='مبلغ هر ردیف را وارد کنید';return null}balance-=BigInt(v)}
+ out.textContent=balance===0n?'✓ تراز است':(balance>0n?'مانده: ':'اضافه: ')+(balance>0n?balance:-balance).toLocaleString('fa-IR')+' ریال';return balance}
+ function add(){if(parts.children.length>=12)return;const b=total(),el=$('#part30').content.firstElementChild.cloneNode(true);seq++;
+ $('[name=row]',el).value=seq;if(b>0n)$('[name=amount]',el).value=b.toString();
+ for(let x of $$('[name]:not([name=row])',el))x.name+=seq;
+ $('[data-cut]',el).onclick=()=>{if(parts.children.length>1&&confirm('این جایگزین حذف شود؟')){el.remove();total();dirty=true}};
+ parts.append(el);total();if(seq>1){dirty=true;$('input[required]',el).focus()}}
+ parts.oninput=total;$('[data-more]').onclick=add;add()
+}
+initParts30();
+(()=>{
+ const mobile=matchMedia('(max-width:820px)'),pulse=()=>navigator.vibrate?.(12);
+ let p,timer,prevent=0,held=false;
+ const stop=()=>{clearTimeout(timer);p?.row?.classList.remove('swipe30');p=null};
+ document.addEventListener('touchstart',e=>{
+ held=false;stop();if(!mobile.matches||e.touches.length!==1||busy||loading||e.target.closest('input,textarea,select,button,.tool,.dock,#drawer'))return;
+ const row=e.target.closest('tr[data-id]'),head=e.target.closest('#popup .modalhead'),pull=!document.querySelector('dialog[open]')&&!scrollY&&!!$('#filters');
+ if(!row&&!head&&!pull)return;
+ let a=e.touches[0];p={row,head,pull,x:a.clientX,y:a.clientY};
+ if(row)timer=setTimeout(()=>{if(!p||busy)return;stop();held=true;prevent=Date.now()+500;pulse();
+ const article=document.createElement('article');article.className='sheet mini';article.innerHTML='<div class="modalhead"><h2 id="modal-title">عملیات سریع</h2><a href="/" data-close class="tool">×</a></div><div class="pad stack"></div>';
+ for(const a of $$('.actions a',row)){let link=a.cloneNode(true);link.className='btn light';$('span',link).hidden=false;$('.pad',article).append(link)}
+ popup.replaceChildren(article);popup.showModal()},540)
+ },{passive:true});
+ document.addEventListener('touchmove',e=>{if(!p)return;if(e.touches.length!==1)return stop();const a=e.touches[0],dx=a.clientX-p.x,dy=a.clientY-p.y;
+ if(Math.abs(dx)+Math.abs(dy)>10)clearTimeout(timer);
+ if(p.row&&Math.abs(dx)>25&&Math.abs(dx)>2*Math.abs(dy))p.row.classList.add('swipe30');
+ if(p.pull&&dy>10&&Math.abs(dx)<dy/2&&e.cancelable)e.preventDefault()
+ },{passive:false});
+ document.addEventListener('touchcancel',stop);
+ document.addEventListener('touchend',e=>{if(held){if(e.cancelable)e.preventDefault();held=false;prevent=Date.now()+380}}, {capture:true,passive:false});
+ document.addEventListener('touchend',async e=>{if(!p)return;let {x,y,row,head,pull}=p;stop();let a=e.changedTouches[0],dx=a.clientX-x,dy=a.clientY-y;
+ if(row&&Math.abs(dx)>72&&Math.abs(dx)>2*Math.abs(dy)){prevent=Date.now()+400;pulse();openSheet('/check/'+row.dataset.id+(dx<0?'/edit':'/status'))}
+ else if(dy>95&&Math.abs(dx)<dy/2){if(head)cancel();else if(pull&&!busy&&!dirty){message('در حال تازه‌سازی…');if(await refresh(location.href,true)){pulse();message('فهرست تازه شد.')}}}
+ });
+ document.addEventListener('click',e=>{if(Date.now()<prevent&&e.sourceCapabilities?.firesTouchEvents){e.preventDefault();e.stopImmediatePropagation()}},true)
+})();
+
+;(()=>{
+ const reveal=$('#reveal33');
+ if(reveal)reveal.onclick=()=>{
+  const field=reveal.form.elements.password,show=field.type==='password';
+  field.type=show?'text':'password'; reveal.textContent=show?'پنهان':'نمایش';reveal.setAttribute('aria-pressed',String(show));
+ };
+ if(!document.body.classList.contains('shell'))return;
+ const months='فروردین اردیبهشت خرداد تیر مرداد شهریور مهر آبان آذر دی بهمن اسفند'.split(' '),week='شنبه یکشنبه دوشنبه سه‌شنبه چهارشنبه پنجشنبه جمعه'.split(' ');
+ const fa=x=>String(x).replace(/\d/g,n=>'۰۱۲۳۴۵۶۷۸۹'[n]),pad=n=>String(n).padStart(2,'0');
+ const leap=y=>[1,5,9,13,17,22,26,30].includes(y%33),limit=(y,m)=>m<7?31:m<12||leap(y)?30:29;
+ // Use the same 33-year cycle as the server's jdatetime library.
+ const jan=[4];for(let y=1200;y<1600;y++)jan.push((jan.at(-1)+1+Number(leap(y)))%7);
+ const picker=document.createElement('dialog');picker.id='jal33';picker.setAttribute('aria-label','انتخاب تاریخ شمسی');
+ picker.innerHTML=`<div class="jhead"><strong></strong><button type="button" aria-label="بستن تقویم">×</button></div><div class="jnav"><button aria-label="ماه قبل">→</button><select aria-label="ماه"></select><select aria-label="سال"></select><button aria-label="ماه بعد">←</button></div><div class="jweek">${week.map((w,i)=>`<span title="${w}">${['ش','ی','د','س','چ','پ','ج'][i]}</span>`).join('')}</div><div class="jdays"></div><label hidden>ساعت تهران<input type="time" required></label><div class="jfoot"><button>امروز</button><button>پاک کردن</button></div>`;
+ document.body.append(picker);
+ const [month,year]=$$('select',picker),[prev,next]=$$('.jnav button',picker),[now,clear]=$$('.jfoot button',picker),time=$('input',picker),grid=$('.jdays',picker);
+ months.forEach((n,i)=>month.add(new Option(fa(pad(i+1))+' · '+n,i+1)));
+ let el,selected,y,m,today;
+ function choose(v){
+  if(v&&el.name==='custom'){
+    if(!time.reportValidity())return;
+    v+=' '+time.value;el.form.elements.op.value='custom';
+  }
+  el.value=fa(v);picker.close();for(const type of ['input','change'])el.dispatchEvent(new Event(type,{bubbles:true}));
+ }
+ function draw(){
+  year.value=y;month.value=m;prev.disabled=y===1200&&m===1;next.disabled=y===1600&&m===12;
+  let offset=(jan[y-1200]+Math.min(m-1,6)*31+Math.max(0,m-7)*30)%7;
+  grid.replaceChildren();for(let i=0;i<offset;i++)grid.append(document.createElement('span'));
+  for(let d=1;d<=limit(y,m);d++){
+    const b=document.createElement('button'),value=`${y}/${pad(m)}/${pad(d)}`;
+    b.textContent=fa(d);b.dataset.day=value;b.setAttribute('aria-label',fa(`${week[(offset+d-1)%7]} ${d} ${months[m-1]} ${y}`));
+    if(value===today)b.setAttribute('aria-current','date');b.setAttribute('aria-pressed',String(value===selected));b.onclick=()=>choose(value);grid.append(b);
+  }
+ }
+ function open(field){
+  el=field;today=document.body.dataset.day;
+  const dt=new Intl.DateTimeFormat('en-US',{timeZone:'Asia/Tehran',year:'numeric',month:'numeric',day:'numeric'}).formatToParts(new Date());
+  const part=k=>Number(dt.find(a=>a.type===k).value);
+  let delta=Math.floor((Date.UTC(part('year'),part('month')-1,part('day'))-Date.parse(document.body.dataset.tehran))/86400000);
+  let [ty,tm,td]=today.split('/').map(Number);
+  if(delta>0&&delta<366){while(delta--){if(++td>limit(ty,tm)){td=1;if(++tm>12){tm=1;ty++}}}today=`${ty}/${pad(tm)}/${pad(td)}`}
+  if(!year.length)for(let n=1200;n<=1600;n++)year.add(new Option(fa(n),n));
+  const [raw,hour]=digits(el.value.trim()).split(/\s+/),[a,b,d]=raw.split(/[\/-]/).map(Number);
+  selected=a>=1200&&a<=1600&&b>=1&&b<=12&&d>=1&&d<=limit(a,b)?`${a}/${pad(b)}/${pad(d)}`:'';
+  [y,m]=(selected||today).split('/').map(Number);
+  $('.jhead strong',picker).textContent=el.closest('label')?.firstChild?.textContent.trim()||'انتخاب تاریخ';
+  time.parentElement.hidden=el.name!=='custom';time.value=hour||'09:00';clear.hidden=el.required;draw();picker.showModal();
+ }
+ prev.onclick=()=>{if(--m<1){m=12;y--}draw()};next.onclick=()=>{if(++m>12){m=1;y++}draw()};
+ year.onchange=()=>{y=+year.value;draw()};month.onchange=()=>{m=+month.value;draw()};
+ now.onclick=()=>choose(today);clear.onclick=()=>choose('');$('.jhead button',picker).onclick=()=>picker.close();
+ const sel='input[name^="issued"],input[name^="due"],input[name="start"],input[name="end"],input[name="changed"],input[name="custom"],input[data-k="issued"],input[data-k="due"]';
+ function enhance(root){
+  for(const f of root.querySelectorAll(sel)){
+   if(f.closest('.date33')||f.type==='hidden'||!/^(issued\d*|due\d*|start|end|changed|custom)$/.test(f.name||f.dataset.k))continue;
+   const holder=document.createElement('span'),button=document.createElement('button');holder.className='date33';button.type='button';button.setAttribute('aria-haspopup','dialog');button.setAttribute('aria-label','تقویم شمسی • '+(f.closest('label')?.firstChild?.textContent.trim()||'تاریخ'));button.innerHTML='<svg class="ico" aria-hidden="true"><use href="/static/icons.svg#calendar-days"/></svg>';
+   button.onclick=()=>open(f);f.dir='ltr';f.before(holder);holder.append(f,button);
+  }
+ }
+ enhance(document);new MutationObserver(changes=>{for(const c of changes)for(const n of c.addedNodes)if(n.nodeType===1&&!picker.contains(n)&&n.querySelector('input'))enhance(n)}).observe(document.body,{childList:true,subtree:true});
+})();

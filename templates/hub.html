@@ -1,0 +1,14 @@
+{% extends 'base.html' %}{% block body %}
+<section class="panel stack inner30 hub32">
+<div class="bar30"><small>دفتر چک　/　عملیات سررسید</small><h2>مدیریت تعویض و تمدید</h2>
+{% if tab=='active' %}برای همان برگه «تمدید موعد» و برای دریافت یا صدور برگه جدید «تعویض چک» را بزنید.{% elif tab=='renew' %}تغییرات ثبت‌شده با «تمدید موعد» برای چک‌های دفتر و بایگانی{% else %}اصل چک‌های تعویض‌شده و رسیدها، خارج از جمع دفتر{% endif %}</div>
+<div class="tabs32">{% for k,label in [('active','انتخاب چک'),('renew','تمدیدها'),('archive','تعویض‌ها')] %}<a href="/exchanges?tab={{k}}" {% if tab==k %}aria-current="page"{% endif %}>{{label}}</a>{% endfor %}</div>
+<form class="find32" method="get" action="/exchanges"><input type="hidden" name="tab" value="{{tab}}"><input type="search" aria-label="جست‌وجوی چک" maxlength="100" name="q" value="{{q}}" placeholder="نام، شماره چک یا صیادی"><button>جست‌وجو</button></form>
+{% if q %}<a href="/exchanges?tab={{tab}}">پاک کردن جست‌وجو ×</a>{% endif %}
+{% if tab=='active' %}<small>فقط چک‌های در انتظار وصول یا برگشتی، به ترتیب سررسید</small>{% endif %}
+<div>{% for r in rs %}
+{% if tab=='active' %}<div class="check32" data-check="{{r.id}}"><div><a class="who32" data-popup href="/check/{{r.id}}">{{r.person}}　•　{{fa(r.num)}}</a><small>{{r.kind}}　{{status_title(r.status)}}　·　سررسید {{fa(r.due)}}</small>{% if r.sayad %}<small>صیادی {{fa(r.sayad)}}</small>{% endif %}</div><b><span data-amt="{{r.amount}}">{{money(r.amount)}}</span> <span data-unit>ریال</span></b><div class="pair32"><a class="btn gold" data-popup href="/check/{{r.id}}/swap">تعویض چک</a><a class="btn light" data-popup href="/check/{{r.id}}/renew">تمدید موعد</a></div></div>
+{% else %}<a class="device" {% if tab=='renew' and not r.archived %}data-popup href="/check/{{r.id}}"{% else %}href="/exchanges/{{r.id}}"{% endif %}><b>{{r.person}} • {{fa(r.num)}}</b>　{{fa(r.ts)}}<div>{{r.reason}}</div><small>{{'مشاهده چک' if tab=='renew' and not r.archived else 'مشاهده اصل و رسید تعویض'}} ←</small></a>{% endif %}
+{% else %}<p>{{'نتیجه‌ای پیدا نشد.' if q or p>1 else 'چک قابل تعویض یا تمدید ندارید.' if tab=='active' else 'هنوز سابقه‌ای در این بخش ندارید.'}}</p><a class="btn light" href="{{'/?page=ledger' if tab=='active' else '/exchanges'}}">{{'لیست چک‌ها' if tab=='active' else 'انتخاب چک'}}</a>{% endfor %}</div>
+<div class="tools26">{% if p>1 %}<a href="/exchanges?tab={{tab}}&q={{q|urlencode}}&p={{p-1}}">صفحه قبل</a>{% endif %}{% if more %}<a href="/exchanges?tab={{tab}}&q={{q|urlencode}}&p={{p+1}}">صفحه بعد</a>{% endif %}</div>
+</section>{% endblock %}

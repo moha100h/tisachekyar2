@@ -1,0 +1,92 @@
+test_accounting_bounds (test_system.Test.test_accounting_bounds) ... ok
+test_archive_retention_cli (test_system.Test.test_archive_retention_cli) ... ok
+test_auth (test_system.Test.test_auth) ... ok
+test_backup (test_system.Test.test_backup) ... ok
+test_bot (test_system.Test.test_bot) ... ok
+test_daily (test_system.Test.test_daily) ... ok
+test_daily_retry (test_system.Test.test_daily_retry) ... Daily delivery failed: RuntimeError
+ok
+test_date_limits (test_system.Test.test_date_limits) ... ok
+test_google_callback_mock (test_system.Test.test_google_callback_mock) ... ok
+test_guide_and_bot_failure (test_system.Test.test_guide_and_bot_failure) ... ok
+test_mail_html (test_system.Test.test_mail_html) ... ok
+test_order_and_legacy_history (test_system.Test.test_order_and_legacy_history) ... ok
+test_pages_lookup (test_system.Test.test_pages_lookup) ... ok
+test_pdf (test_system.Test.test_pdf) ... ok
+test_photo_and_separation (test_system.Test.test_photo_and_separation) ... ok
+test_reminders (test_system.Test.test_reminders) ... ok
+test_repeat_and_stale (test_system.Test.test_repeat_and_stale) ... ok
+test_routes_status_search (test_system.Test.test_routes_status_search) ... ok
+test_schedule_limits (test_system.Test.test_schedule_limits) ... ok
+test_validate (test_system.Test.test_validate) ... ok
+test_clock_unlink (test_release.Release.test_clock_unlink) ... ok
+test_compact (test_release.Release.test_compact) ... PDF dict_keys(['id']) 1
+PDF dict_keys(['kind']) 2
+PDF dict_keys(['kind']) 2
+PDF dict_keys(['person']) 1
+PDF dict_keys(['recipient']) 1
+PDF dict_keys(['project']) 4
+PDF dict_keys([]) 4
+Original bytes, preview bytes: 694742 347434
+1500 checks, no photos, old/new bytes: 75280 42023
+750 incoming checks, first page API calls: 1
+ok
+test_duplicate (test_release.Release.test_duplicate) ... ok
+test_paging (test_release.Release.test_paging) ... ok
+test_abort (test_vault.Vault.test_abort) ... Vault operation: ValueError
+ok
+test_bot (test_vault.Vault.test_bot) ... ok
+test_panel (test_vault.Vault.test_panel) ... ok
+test_queue (test_vault.Vault.test_queue) ... ZIP delivery: RuntimeError
+ZIP delivery: RuntimeError
+ok
+test_upgrade (test_vault.Vault.test_upgrade) ... ok
+test_notifications (test_pro.Pro.test_notifications) ... ok
+test_otp (test_pro.Pro.test_otp) ... ok
+test_restore_proof (test_pro.Pro.test_restore_proof) ... ok
+test_sheet (test_pro.Pro.test_sheet) ... ok
+test_trash (test_pro.Pro.test_trash) ... ok
+test_cancel (test_bot27.Wizard.test_cancel) ... ok
+test_create (test_bot27.Wizard.test_create) ... ok
+test_expiry (test_bot27.Wizard.test_expiry) ... ok
+test_fast (test_bot27.Wizard.test_fast) ... ok
+test_picture (test_bot27.Wizard.test_picture) ... ok
+test_address (test_28.Update.test_address) ... ok
+test_details (test_28.Update.test_details) ... ok
+test_draft (test_28.Update.test_draft) ... ok
+test_email (test_28.Update.test_email) ... ok
+test_menu (test_28.Update.test_menu) ... ok
+test_expired_unlink (test_29.Bottom.test_expired_unlink) ... ok
+test_interruption (test_29.Bottom.test_interruption) ... ok
+test_old (test_29.Bottom.test_old) ... ok
+test_restore_pages (test_29.Bottom.test_restore_pages) ... ok
+test_silent (test_29.Bottom.test_silent) ... ok
+test_text (test_29.Bottom.test_text) ... ok
+test_delay (test_30.Ops.test_delay) ... ok
+test_edit (test_30.Ops.test_edit) ... ok
+test_follow (test_30.Ops.test_follow) ... ok
+test_manage (test_30.Ops.test_manage) ... ok
+test_receipt (test_30.Ops.test_receipt) ... ok
+test_stale (test_30.Ops.test_stale) ... ok
+test_stop (test_30.Ops.test_stop) ... ok
+test_abort (test_30.Web.test_abort) ... ok
+test_exchange (test_30.Web.test_exchange) ... ok
+test_isolated (test_30.Web.test_isolated) ... ok
+test_layouts (test_30.Web.test_layouts) ... ok
+test_migrate (test_30.Web.test_migrate) ... ok
+test_pages (test_30.Web.test_pages) ... ok
+test_renew (test_30.Web.test_renew) ... ok
+test_review (test_30.Web.test_review) ... ok
+test_bot_auth (test_delivery.Delivery.test_bot_auth) ... ok
+test_one_push (test_delivery.Delivery.test_one_push) ... ok
+test_previous (test_delivery.Delivery.test_previous) ... ok
+test_guard (test_32.Hub.test_guard) ... ok
+test_pages (test_32.Hub.test_pages) ... ok
+test_renew_chain_restore (test_32.Hub.test_renew_chain_restore) ... ok
+test_back (test_33.Bot33.test_back) ... ok
+test_long (test_33.Bot33.test_long) ... ok
+
+----------------------------------------------------------------------
+Ran 73 tests in 240.161s
+
+OK

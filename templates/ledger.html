@@ -1,4 +1,4 @@
-{% extends 'base.html' %}{% block body %}
+{% extends 'base.html' %}{% block body %}<div class="tools26"><a href="/exchanges">{{icon('arrow-left-right')}} مدیریت تعویض و تمدید</a>{% if page=='reports' %}<a href="/branding">{{icon('printer')}} قالب چاپ</a>{% endif %}</div>
 <section class="panel"><form id="filters" action="/"><input type="hidden" name="page" value="{{page}}"><div class="filterrow"><label class="search">{{icon('search')}}<input type="search" name="q" aria-label="جستجو" value="{{f.q}}" placeholder="شماره، صیادی، شخص، موبایل یا پروژه"></label>
 {% for name,title,values in [('kind','همه انواع',kinds),('status','همه وضعیت‌ها',statuses)] %}<select name="{{name}}" aria-label="{{title}}"><option value="">{{title}}</option>{% for v in values %}<option value="{{v}}" {{'selected' if f[name]==v}}>{{labels.get(v,v)}}</option>{% endfor %}</select>{% endfor %}
 <select name="sort" aria-label="مرتب‌سازی">{% for v,t in [('','سررسید صعودی'),('far','سررسید نزولی'),('latest','آخرین ثبت'),('issued','آخرین صدور'),('high','بیشترین مبلغ'),('low','کمترین مبلغ')] %}<option value="{{v}}" {{'selected' if f.sort==v}}>{{t}}</option>{% endfor %}</select>

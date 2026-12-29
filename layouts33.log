@@ -1,0 +1,16 @@
+checked /
+checked /?page=ledger
+checked /?page=people
+checked /?page=projects
+checked /?page=reports
+checked /settings
+checked /alerts
+checked /branding
+checked /security
+checked /batch
+checked /bin
+checked /help
+checked /exchanges
+checked /exchanges?tab=renew
+checked /exchanges?tab=archive
+PASS 75 layout checks

@@ -12,6 +12,7 @@ class Bottom(unittest.TestCase):
         return r
     def test_text(self):
         for t in ('/new','دریافتی','خودم','دیجیتال','۰۰۰۳','۵٬۰۰۰','گزارش روزانه','۱۴۰۵/۰۲/۰۱','۱۴۰۵/۰۳/۰۱','بدون شناسه صیادی','بدون موبایل','=انصراف','قطع اتصال','بدون تصویر','خاموش','تأیید و ثبت چک'):self.msg(t)
+        if 'پذیرش هشدار' in self.api.call_args.kwargs['text']:self.msg('تأیید و ثبت چک')
         r=c.rows(self.uid,{})[0];self.assertEqual((r['person'],r['project'],r['note']),('گزارش روزانه','انصراف','قطع اتصال'))
     def test_old(self):
         self.msg('/new');mode=c.user(self.uid)['mode']
