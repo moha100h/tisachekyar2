@@ -9,21 +9,22 @@ class Update(unittest.TestCase):
     menu=tr.Release.menu
     def test_menu(self):
         for tab in w.tabs:
-            r=self.msg(tab);self.assertEqual(self.menu(r)[-1][0]['callback_data'],'nav:home')
-        self.tap('nav:home');self.assertEqual(self.api.call_args.args[0],'editMessageText')
-        self.assertIn('۱۶',self.tap('nav:sayad')['text']);self.assertEqual(c.user(self.uid)['mode'],'جستجوی صیادی')
-        self.tap('nav:daily');self.msg('۱۳:۳۵');self.assertEqual(c.daily_pref(self.uid)['at'],'13:35')
-        self.assertIn('vault:new',self.tap('nav:backup')['reply_markup'])
-        self.assertIn('/new',self.tap('nav:help')['text'])
+            r=self.msg(tab);self.assertEqual(self.menu(r)[-1][-1]['text'],w.HOME)
+        self.tap(w.HOME);self.assertEqual(self.api.call_args.args[0],'sendMessage')
+        self.msg('🔎 جست‌وجو');self.assertIn('۱۶',self.tap('شناسه صیادی  •  ۱۶ رقم')['text']);self.assertEqual(c.user(self.uid)['mode'],'جستجوی صیادی')
+        self.msg('📊 گزارش‌ها');self.tap('🕘 گزارش روزانه');self.msg('۱۳:۳۵');self.assertEqual(c.daily_pref(self.uid)['at'],'13:35')
+        self.msg('⚙️ حساب و راهنما');self.assertIn('ساخت و دریافت',self.tap('🗂 پشتیبان‌گیری')['reply_markup'])
+        self.tap(w.BACK);self.assertIn('/new',self.tap('📖 راهنمای ربات')['text'])
     def test_details(self):
         cid=c.save(self.uid,seed());c.save(self.uid,seed(2,status=c.statuses[1]))
-        self.assertIn('۱ چک',self.tap('nav:today')['text']);self.assertIn('۲ چک',self.tap('nav:recent')['text'])
-        rows=self.menu(self.tap('show:'+cid));self.assertEqual(rows[1][0]['copy_text']['text'],seed()['sayad'])
-        self.assertIn('پیدا نشد',self.tap('nav:star')['text'])
+        self.msg('📅 سررسیدها');r=self.tap('امروز');self.assertIn('۱ چک',r['text'])
+        rows=self.menu(self.tap(self.menu(r)[0][0]['text']));self.assertEqual(self.tap(rows[1][0]['text'])['text'],seed()['sayad'])
+        self.assertIn('۱ چک',self.tap(w.BACK)['text']);self.msg('📚 دفتر چک');self.assertIn('۲ چک',self.tap('آخرین ثبت‌ها')['text'])
+        self.tap(w.BACK);self.assertIn('پیدا نشد',self.tap('⭐ نشان‌شده‌ها')['text'])
     def test_draft(self):
-        r=self.msg('/new');key=self.menu(r)[0][0]['callback_data'];mode=c.user(self.uid)['mode']
-        for a in ('nav:daily','nav:backup','clock:off','nav:home'):self.assertIn('/cancel',self.tap(a)['text'])
-        self.msg('📚 دفتر چک');self.assertEqual(c.user(self.uid)['mode'],mode);self.tap(key);self.assertNotEqual(c.user(self.uid)['mode'],mode)
+        r=self.msg('/new');key=self.menu(r)[0][0]['text'];mode=c.user(self.uid)['mode']
+        for a in ('/backup','/help','📚 دفتر چک'):self.assertIn('/cancel',self.tap(a)['text'])
+        self.assertEqual(c.user(self.uid)['mode'],mode);self.tap(key);self.assertNotEqual(c.user(self.uid)['mode'],mode)
     def test_address(self):
         for site,ok in [('https://192.0.2.1',False),('https://[2001:db8::1]',False),('https://tisa.example.org',True),('http://tisa.example.org',False),('http://localhost:9020',True)]:
             with patch.object(web,'base',site),web.app.test_request_context('/',base_url=site):

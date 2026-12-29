@@ -385,19 +385,15 @@ class Test(unittest.TestCase):
             assert c.user(self.uid)["chat"] == 91 and api.call_args.kwargs["files"][
                 "document"
             ][1].startswith(b"%PDF")
-            for op in ["show", "pic", "pdf"]:
-                w.handle(
-                    {
-                        "callback_query": {
-                            "message": event,
-                            "from": event["from"],
-                            "id": "1",
-                            "data": op + ":" + cid,
-                        }
-                    }
-                )
-                if op != "show":
-                    assert api.call_args.args[0] == "sendDocument"
+            w.handle({'message':dict(event,text='دریافتی')})
+            import json
+            label=json.loads(api.call_args.kwargs['reply_markup'])['keyboard'][0][0]['text']
+            w.handle({'message':dict(event,text=label)})
+            assert 'جزئیات' in api.call_args.kwargs['text']
+            for op in ['🖼 تصویر','📄 فاکتور PDF']:
+                api.reset_mock()
+                w.handle({'message':dict(event,text=op)})
+                assert api.call_args.args[0] == 'sendDocument'
             post(a, "/unlink")
             assert not c.user(self.uid)["chat"]
 

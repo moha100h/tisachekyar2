@@ -12,12 +12,12 @@ class Vault(unittest.TestCase):
         uid=self.uid
         c.save(uid,seed(1))
         self.assertIn('پشتیبان',self.msg('🗂 پشتیبان‌گیری')['text'])
-        self.tap('vault:new');self.assertEqual(self.api.call_args.args[0],'sendDocument')
+        self.tap('ساخت و دریافت بکاپ');self.assertEqual(self.api.call_args.args[0],'sendDocument')
         self.api.reset_mock();w.drain();self.api.assert_not_called()
         c.save(uid,seed(2))
-        k=self.menu(self.tap('vault:list'))[0][0]['callback_data']
-        apply=self.menu(self.tap(k))[0][1]['callback_data']
-        self.assertIsNone(w.recall(c.ident(),779,'apply',apply.split(':')[-1]))
+        k=self.menu(self.tap('بازگردانی نسخه قبلی'))[0][0]['text']
+        apply=self.menu(self.tap(k))[0][1]['text']
+        self.assertIsNone(w.recall(c.ident(),779,'apply',next(k for k,v in w.views.items() if v[1]==uid and v[3]=='apply')))
         self.assertEqual(len(c.rows(uid,{})),2)
         with c.db() as d:d.execute('insert into grants values(?,?,?)',(uid,779,int(c.time.time())+180))
         self.assertIn('بازگردانی شد',self.tap(apply)['text'])
@@ -26,10 +26,10 @@ class Vault(unittest.TestCase):
         c.restore(uid,c.archives(uid)[0]);self.assertEqual(len(c.rows(uid,{})),2)
     def test_abort(self):
         c.save(self.uid,seed(1));path=c.backup(self.uid)
-        def cmd():return self.menu(self.tap(self.menu(self.tap('vault:list'))[0][0]['callback_data']))[0]
-        x,y=cmd();self.assertIn('لغو',self.tap(x['callback_data'])['text']);self.assertIn('منقضی',self.tap(y['callback_data'])['text'])
+        def cmd():self.msg("/backup");return self.menu(self.tap(self.menu(self.tap('بازگردانی نسخه قبلی'))[0][0]['text']))[0]
+        x,y=cmd();self.assertIn('لغو',self.tap(x['text'])['text']);self.assertIn('منقضی',self.tap(y['text'])['text'])
         with c.db() as d:d.execute('insert into grants values(?,?,?)',(self.uid,779,int(c.time.time())+180))
-        x,y=cmd();path.write_bytes(b'broken');self.assertIn('کامل نشد',self.tap(y['callback_data'])['text']);self.assertEqual(len(c.rows(self.uid,{})),1)
+        x,y=cmd();path.write_bytes(b'broken');self.assertIn('کامل نشد',self.tap(y['text'])['text']);self.assertEqual(len(c.rows(self.uid,{})),1)
     def test_queue(self):
         uid=self.uid
         with c.db() as d:d.execute("update users set schedule='ساعتی',last=0 where id=?",(uid,))
