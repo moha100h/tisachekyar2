@@ -119,7 +119,8 @@ with server() as testdir, sync_playwright() as pl:
     def nav(n):
         if width < 1181:
             press(".burger")
-        press(".navlinks a:nth-child(" + str(n) + ")")
+        target = {2:'/?page=ledger', 3:'/?page=people', 4:'/?page=projects', 5:'/?page=reports', 6:'/settings'}[n]
+        press(f'.navlinks a[href="{target}"]')
         p.wait_for_load_state()
 
     for width in [1280, 390]:

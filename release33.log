@@ -1,0 +1,21 @@
+/tmp/tmp.aDa7BdwFla/src.tar.gz: OK
+Archive and shell syntax OK. No changes made.
+/tmp/tmp.3vW6ju66FA/src.tar.gz: OK
+Archive and shell syntax OK. No changes made.
+install.sh matches source
+update.sh matches source
+PASS archive matches source, shell syntax, checksum and rejection of truncated file
+PASS simulated setup: ip
+PASS simulated setup: domain
+PASS simulated setup: bad-port
+PASS simulated setup: bad-domain
+PASS simulated setup: existing
+PASS simulated setup: unit-failure
+/tmp/tmp.XPLTLDuW7s/src.tar.gz: OK
+Archive and shell syntax OK. No changes made.
+PASS normal
+PASS bad-assets
+PASS bad-key
+PASS no-bot
+PASS legacy
+SQLite, WebP, restore, PDF, exchange routes and login OK
