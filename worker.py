@@ -12,11 +12,30 @@ buttons = [
 ]
 icons='📥 📤 ⏳ 🔴 🔍 🔢 📊 📄 🕘 🗂 🔌'.split()
 labels={icon+' '+name:name for icon,name in zip(icons,sum(buttons,[]))}
-styles=['success','primary',None,'danger',None,None,'primary',None,None,'success',None]
-keys=[dict(text=k,**({'style':style} if style else {})) for k,style in zip(labels,styles)]
-keyboard={'keyboard':[keys[i:i+2] for i in range(0,len(keys),2)],'resize_keyboard':True,'is_persistent':True,'input_field_placeholder':'انتخاب گزینه یا جست‌وجوی چک'}
+tabs={'📚 دفتر چک':'book','📅 سررسیدها':'dates','📊 گزارش‌ها':'reports','⚙️ حساب و راهنما':'account','🔎 جست‌وجو':'search'}
+keyboard={'keyboard':[
+    [dict(text='➕ ثبت چک',style='success'),dict(text='📚 دفتر چک',style='primary')],
+    [dict(text='🔎 جست‌وجو'),dict(text='📅 سررسیدها')],
+    [dict(text='📊 گزارش‌ها'),dict(text='⚙️ حساب و راهنما')]],
+    'resize_keyboard':True,'is_persistent':True,'input_field_placeholder':'نام شخص، شماره چک یا پروژه'}
+commands={'daily':'گزارش روزانه','pdf':'فاکتور PDF','stats':'گزارش','backup':'/backup','disconnect':'قطع اتصال','help':'/help','find':'جستجو','sayad':'جستجوی صیادی'}
 
-keyboard['keyboard'].insert(0,[dict(text='➕ ثبت چک',style='success'),dict(text='📖 راهنما',style='primary')])
+def panel(uid,chat,name,mid=None):
+    text,groups={
+      'home':('چک‌یار تیسا  •  دسترسی سریع',[[('📚 دفتر چک','book'),('📅 سررسیدها','dates')],[('🔎 جست‌وجو','search'),('📊 گزارش‌ها','reports')],[('⚙️ حساب و راهنما','account')]]),
+      'book':('📚 دفتر چک\nفهرست را انتخاب کنید؛ برای جزئیات روی نام بزنید.',[[('📥 دریافتی','list:0'),('📤 پرداختی','list:1')],[('⭐ نشان‌شده‌ها','star'),('آخرین ثبت‌ها','recent')],[('🔎 جست‌وجو','search'),('📅 سررسیدها','dates')]]),
+      'dates':('📅 سررسیدها  •  '+fa(today())+'\nفقط چک‌های در انتظار وصول',[[('امروز','today'),('امروز تا ۷ روز بعد','list:2')],[('سررسید گذشته','list:3')],[('🕘 تنظیم گزارش روزانه','daily')]]),
+      'reports':('📊 گزارش‌ها\nفاکتور کامل شامل همهٔ چک‌های دفتر است.',[[('خلاصه مالی','stats'),('📄 فاکتور کامل','pdf')],[('🕘 گزارش روزانه','daily')]]),
+      'account':('⚙️ حساب و راهنما  •  متصل\nبرای بازگردانی، ابتدا از بخش امنیت پنل مجوز بگیرید.',[[('🗂 پشتیبان‌گیری','backup')],[('📖 راهنمای ربات','help'),('🕘 گزارش روزانه','daily')],[('قطع اتصال','disconnect')]]),
+      'search':('🔎 جست‌وجو\nنام، شماره چک، موبایل یا پروژه را همین‌جا بنویسید. برای جست‌وجوی دقیق صیادی دکمه زیر را بزنید.',[[('شناسه صیادی  •  ۱۶ رقم','sayad')],[('⭐ نشان‌شده‌ها','star'),('آخرین ثبت‌ها','recent')]])
+    }[name]
+    if name!='home':groups.append([('بازگشت به خانه','home')])
+    menu=inline(*[[btn(label,op if ':' in op else 'nav:'+op,'danger' if op in ('disconnect','list:3') else 'success' if op in ('today','list:0','backup') else 'primary') for label,op in row] for row in groups])
+    if user(uid)['chat']!=chat:return
+    if mid:
+        try:return api('editMessageText',chat_id=chat,message_id=mid,text=text,reply_markup=json.dumps(menu,ensure_ascii=False))
+        except RuntimeError:pass
+    return tell(chat,text,menu)
 
 def btn(text,data,style='primary'):
     return dict(text=text,callback_data=data,style=style)
@@ -42,7 +61,7 @@ def recall(uid,chat,kind,key):
 def listing(uid,chat,f,page=1,key=None,mid=None):
     rs,count,totals,page,pages=rows(uid,f,page,size=5)
     if not count: return tell(chat,'چکی با این مشخصات پیدا نشد. جست‌وجوی دیگری امتحان کنید.')
-    title=f.get('kind') or {'late':'سررسید گذشته','near':'نزدیک سررسید'}.get(f.get('time'),'نتیجه جست‌وجو')
+    title=f.get('_label') or f.get('kind') or {'late':'سررسید گذشته','near':'نزدیک سررسید'}.get(f.get('time'),'نتیجه جست‌وجو')
     text=[f'{title}  •  {fa(count)} چک  |  صفحه {fa(page)} از {fa(pages)}',f'جمع مبلغ: {money(sum(totals))} ریال']
     actions=[]
     for i,r in enumerate(rs,1):
@@ -190,7 +209,7 @@ def draft(uid,chat,state,m,action,cb):
     def b(label,op,style='primary'):return btn(label,'add:'+key+':'+op,style)
     rows_=[]
     if i<len(names):
-        k=names[i];text='ثبت چک  •  '+fa(i+1)+' از '+fa(len(names))+'\n'+fields[k]+(' (اختیاری)' if k in optional else '')
+        k=names[i];text=('مشخصات چک' if i<4 else 'مبلغ و تاریخ‌ها' if i<8 else 'اطلاعات تکمیلی' if i<13 else 'یادآوری')+'  •  '+fa(i+1)+' از '+fa(len(names))+'\n'+fields[k]+(' (اختیاری)' if k in optional else '')
         text+='\n'+dict(amount='مثال: ۱۲٬۵۰۰٬۰۰۰',issued='شمسی؛ مانند ۱۴۰۵/۰۷/۰۲',due='شمسی؛ مانند ۱۴۰۵/۰۸/۱۵',image='برای حفظ کیفیت، تصویر را به‌صورت فایل بفرستید.',sayad='۱۶ رقم').get(k,'')
         if k in choices:rows_.append([b(x,'pick'+str(j)) for j,x in enumerate(choices[k])])
         if k in ('issued','due'):rows_.append([b('امروز • '+fa(today()),'today')])
@@ -218,6 +237,9 @@ def handle(update):
     t = m.get("text", "").strip()
     t=labels.get(t,t)
     action = cb.get("data","") if cb else ""
+    nav=action[4:] if action.startswith('nav:') else ''
+    if nav in commands:
+        t=commands[nav];cb=None
     with db() as c:
         c.execute("begin immediate")
         u = one(c, "select * from users where chat=?", chat)
@@ -228,8 +250,11 @@ def handle(update):
             )
             u = one(c, "select * from users where chat=?", chat)
         active=u and (u['mode'] or '').startswith('draft:')
+        if active and ((cb and not action.startswith('add:')) or nav or (not cb and t in tabs)):
+            busy=True
+        else: busy=False
         writing=(cb and action.startswith('add:')) or (not cb and (t in ('/new','ثبت چک','➕ ثبت چک') or active and t not in sum(buttons,[])+['/menu','/cancel','/help','📖 راهنما','راهنما','/backup','/start']))
-        if u and not cb and not writing:
+        if u and not busy and not writing and (not cb or nav):
             c.execute(
                 "update users set mode=? where chat=?",
                 (t if t in buttons[2] or t == "گزارش روزانه" else None, chat),
@@ -241,6 +266,12 @@ def handle(update):
             {"remove_keyboard": True},
         )
     uid = u["id"]
+    if busy:return tell(chat,'ثبت چک هنوز تمام نشده است. برای ادامه، آخرین مرحله را دنبال کنید یا برای خروج /cancel بفرستید.')
+    section=nav if nav else (tabs.get(t) if not cb else None)
+    if section in ('book','home','dates','search','account','reports'):
+        return panel(uid,chat,section,m.get('message_id') if cb else None)
+    if nav in ('star','recent','today'):
+        return listing(uid,chat,{'star':dict(star=True,_label='نشان‌شده‌ها'),'recent':dict(sort='latest',_label='آخرین ثبت‌ها'),'today':dict(start=today(),end=today(),status=statuses[0],_label='سررسید امروز')}[nav])
     if writing:return draft(uid,chat,u['mode'],m,action,cb)
     if active and not cb:views.pop(u['mode'][6:],None)
     if not cb and t=='/cancel':return tell(chat,'عملیات متوقف شد.')
@@ -285,14 +316,16 @@ def handle(update):
         if op == "pic":
             with db(uid) as c:
                 b = one(c, "select preview from pics where hash=?", r["pic"])
+            if user(uid)['chat']!=chat:return
             return (
                 document(chat, "check.webp", b[0])
                 if b
                 else tell(chat, "تصویری وجود ندارد.")
             )
+        if user(uid)['chat']!=chat:return
         return tell(
             chat,
-            line(r)
+            '🧾 جزئیات چک\n'+line(r)
             + f"\nصیادی: {fa(r['sayad'])}\nصدور: {fa(r['issued'])} • {r['medium']} • {r['owner']}\nموبایل: {fa(r['phone'])}\nپروژه: {r['project']}\nواگذاری: {r['recipient']}\n{r['note']}",
             {
                 "inline_keyboard": [
@@ -301,7 +334,9 @@ def handle(update):
                         [{"text": "🖼 تصویر", "style":"success", "callback_data": "pic:" + cid}]
                         if r["pic"]
                         else []
-                    )
+                    ),
+                    *([[dict(text='کپی شناسه صیادی',copy_text=dict(text=r['sayad']))]] if r['sayad'] else []),
+                    [btn('دفتر چک','nav:book'),btn('جست‌وجو','nav:search')]
                 ]
             },
         )
@@ -309,7 +344,7 @@ def handle(update):
         key=remember(uid,chat,'unlink',True)
         return tell(chat,'با قطع اتصال، هشدار و گزارش روزانه متوقف می‌شوند. ادامه می‌دهید؟',inline([btn('انصراف','cancel:'+key),btn('قطع اتصال','unlink:'+key,'danger')]))
     if t.startswith("/start") or t=="/menu":
-        return tell(chat, "چک‌یار تیسا  |  دفتر چک شما\nگزینه‌ای را انتخاب کنید یا نام شخص و شماره چک را مستقیم بنویسید.")
+        return tell(chat, "چک‌یار تیسا  |  دفتر چک شما\nنام یا شماره چک را بنویسید یا از منوی پایین انتخاب کنید.\nپشتیبان‌گیری و راهنما در «حساب و راهنما» هستند.")
     if t == 'گزارش روزانه':
         d=daily_pref(uid)
         state='فعال • '+fa(d['at']) if d and d['enabled'] else 'خاموش'
