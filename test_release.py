@@ -12,12 +12,15 @@ class Release(unittest.TestCase):
     def tearDown(self):
         with c.db() as db: db.execute('delete from users where id=?',(self.uid,))
     def msg(self,text):
+        self.event['message_id']+=1
         w.handle({'message':dict(self.event,text=text)})
         return self.api.call_args.kwargs
     def tap(self,data):
-        w.handle({'callback_query':{'id':'1','message':self.event,'from':self.event['from'],'data':data}})
-        return self.api.call_args.kwargs
-    def menu(self,r):return json.loads(r['reply_markup'])['inline_keyboard']
+        return self.msg(data)
+    def menu(self,r):
+        markup=json.loads(r['reply_markup'])
+        self.assertNotIn('inline_keyboard',markup);self.assertTrue(markup['is_persistent'])
+        return markup['keyboard']
     def test_duplicate(self):
         a=web.app.test_client();a.get('/signup')
         with patch.object(web,'sendmail') as mail:
@@ -31,19 +34,19 @@ class Release(unittest.TestCase):
         for i in range(12):c.save(self.uid,seed(i))
         self.assertEqual(len(json.loads(self.msg('/menu')['reply_markup'])['keyboard']),3)
         self.api.reset_mock();r=self.msg('📥 دریافتی');self.assertEqual(self.api.call_count,1)
-        self.assertIn('۶ چک',r['text']);n=self.menu(r)[-1][0]['callback_data'];self.assertLessEqual(len(n.encode()),64)
-        r=self.tap(n);self.assertEqual(self.api.call_args.args[0],'editMessageText');self.assertIn('۲ از ۲',r['text'])
-        self.assertIsNone(w.recall(c.ident(),779,'page',n.split(':')[1]))
+        self.assertIn('۶ چک',r['text']);n=self.menu(r)[-2][0]['text'];self.assertLessEqual(len(n.encode()),64)
+        r=self.tap(n);self.assertEqual(self.api.call_args.args[0],'sendMessage');self.assertIn('۲ از ۲',r['text'])
+        self.assertIsNone(w.recall(c.ident(),779,'page',next(k for k,v in w.views.items() if v[1]==self.uid and v[3]=='page')))
         self.assertIn('۱۲ چک',self.msg('سارا')['text'])
         self.msg('🔢 جستجوی صیادی');self.assertIn('۱۶ رقم',self.msg('123')['text'])
         self.assertIn('۱ چک',self.msg(c.fa(seed()['sayad']))['text'])
-        r=self.msg('📊 گزارش');self.assertIn(c.money(6*9000000000000001),r['text']);self.assertIn('۶ چک',self.tap('list:1')['text'])
+        r=self.msg('📊 گزارش');self.assertIn(c.money(6*9000000000000001),r['text']);self.assertIn('۶ چک',self.tap('📤 پرداختی')['text'])
         self.api.reset_mock();w.handle({'message':dict(self.event,chat={'id':779,'type':'group'},text='گزارش')});self.assertFalse(self.api.called)
     def test_clock_unlink(self):
-        self.msg('🕘 گزارش روزانه');self.tap('clock:12:00');self.assertEqual(c.daily_pref(self.uid)['at'],'12:00')
-        self.tap('clock:off');self.assertFalse(c.daily_pref(self.uid)['enabled'])
-        options=self.menu(self.msg('🔌 قطع اتصال'))[0];self.tap(options[0]['callback_data']);self.tap(options[1]['callback_data']);self.assertEqual(c.user(self.uid)['chat'],779)
-        self.tap(self.menu(self.msg('قطع اتصال'))[0][1]['callback_data']);self.assertIsNone(c.user(self.uid)['chat'])
+        self.msg('🕘 گزارش روزانه');self.tap('۱۲:۰۰');self.assertEqual(c.daily_pref(self.uid)['at'],'12:00')
+        self.msg('🕘 گزارش روزانه');self.tap('خاموش کردن گزارش');self.assertFalse(c.daily_pref(self.uid)['enabled'])
+        options=self.menu(self.msg('🔌 قطع اتصال'))[0];self.tap(options[0]['text']);self.tap(options[1]['text']);self.assertEqual(c.user(self.uid)['chat'],779)
+        self.tap(self.menu(self.msg('قطع اتصال'))[0][1]['text']);self.assertIsNone(c.user(self.uid)['chat'])
     def test_compact(self):
         uid=self.uid
         with c.db(uid) as db:
