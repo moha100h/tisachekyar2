@@ -42,7 +42,7 @@ if env("GOOGLE_ID") and env("GOOGLE_SECRET"):
         server_metadata_url="https://accounts.google.com/.well-known/openid-configuration",
         client_kwargs={"scope": "openid email profile"},
     )
-app.jinja_env.globals.update(**helpers, google=bool(google), bot=bool(env("BOT_TOKEN")))
+app.jinja_env.globals.update(**helpers, tehran_day=lambda:now().date().isoformat(), google=bool(google), bot=bool(env("BOT_TOKEN")))
 
 
 def token():
@@ -235,7 +235,7 @@ def before():
         return redirect("/login")
     if request.method == "POST":
         if request.path != "/restore":
-            request.max_content_length = 74 * 1024**2 if request.endpoint=="edit" else 13 * 1024**2
+            request.max_content_length = 74 * 1024**2 if request.endpoint in ("edit","swap") else 13 * 1024**2
         if not hmac.compare_digest(
             session["csrf"].encode(), request.form.get("csrf", "").encode()
         ):
@@ -628,7 +628,12 @@ def edit(cid):
         r.update(id='',num='',sayad='',pic=None,rev='',recipient='',status=statuses[0])
     if request.method == "POST":
         file = request.files.get("image")
-        saved = save(g.u["id"], request.form, cid, file.read() if file else None,extra=[x.read() for x in request.files.getlist('extra') if x],drop=request.form.getlist('drop'))
+        uid=g.u['id'];warn=[];pic=file.read() if file else None
+        with db(uid) as con:
+            con.execute('begin immediate')
+            saved=save(uid,request.form,cid,pic,extra=[x.read() for x in request.files.getlist('extra') if x],drop=request.form.getlist('drop'),conn=con,warnings=warn)
+            verify_review(uid,warn,request.form.get('ack'),dict(data={k:v for k,v in request.form.items() if k!='ack'},pic=digest(pic or b'')))
+            clean(con)
         audit(g.u['id'],'ویرایش چک' if cid else 'ثبت چک',saved)
         return {"id": saved} if ajax() else redirect("/check/" + saved)
     with db(g.u["id"]) as c:
@@ -650,7 +655,10 @@ def edit(cid):
 
 @app.get("/check/<cid>")
 def detail(cid):
-    return render_template("detail.html", r=find(cid))
+    r=find(cid)
+    with db(g.u['id']) as c:
+        parent=parent_of(c,cid);follow=one(c,'select * from follow where cid=?',cid)
+    return render_template('detail.html',r=r,parent=parent,follow=follow,when=follow_time(follow))
 
 
 @app.post("/delete/<cid>")
@@ -687,7 +695,7 @@ def image(cid):
 @app.get("/invoice/pdf")
 def bill():
     return send_file(
-        io.BytesIO(pdf(rows(g.u["id"], request.args))),
+        io.BytesIO(pdf(rows(g.u["id"], request.args),g.u["id"])),
         download_name="Tisa.pdf",
         as_attachment="download" in request.args,
         mimetype="application/pdf",
@@ -909,7 +917,7 @@ def filters():
 
 @app.get('/alerts')
 def notifications():
-    return render_template('alerts.html',page='alerts',active_alerts=reminders(g.u['id']))
+    return render_template('alerts.html',page='alerts',cfg=follow_config(g.u['id']),scheduled=follow_list(g.u['id']),active_alerts=reminders(g.u['id']))
 
 
 columns=dict(num='شماره چک',sayad='شناسه صیادی',person='طرف حساب',amount='مبلغ (ریال)',issued='صدور',due='سررسید',kind='نوع',owner='مالک',medium='قالب',phone='موبایل',project='پروژه',status='وضعیت',recipient='گیرنده',note='توضیحات')
@@ -966,13 +974,15 @@ def batch():
     with db(uid) as c:
         c.execute('begin immediate')
         if not c.execute('insert or ignore into batches values(?)',(key,)).rowcount:raise ValueError('این فرم قبلاً ثبت شده است.')
+        warn=[]
         for i,row in enumerate(records,1):
             if not isinstance(row,dict):abort(400)
             f={k:str(row.get(k,'')) for k in columns};f.update(a7=1,a3=1,a1=1,a0=1)
             for k,v in dict(kind=kinds[0],medium='کاغذی',owner='خودم',status=statuses[0]).items():f[k]=f[k] or v
             f['status']={v:k for k,v in labels.items()}.get(f['status'],f['status'])
-            try:save(uid,f,conn=c)
+            try:save(uid,f,conn=c,warnings=warn)
             except ValueError as e:raise ValueError('ردیف '+fa(i)+' • '+str(e))
+        verify_review(uid,warn,request.form.get('ack'),dict(rows=records))
     audit(uid,'ثبت گروهی',str(len(records)));return {'ok':True,'count':len(records)}
 
 
@@ -995,3 +1005,124 @@ def push():
 @app.get('/lock')
 def lock():
     return logout()
+
+@app.errorhandler(Review)
+def review30(err):
+    return {'error':str(err),'review':err.key},422
+
+@app.route('/branding',methods=['GET','POST'])
+def branding():
+    import base64
+    uid=g.u['id'];d=option(uid,'brand')
+    if request.method=='POST':
+        f=request.form
+        for k,n in [('company',90),('manager',70),('address',200),('tel',40),('national',22),('footer',350)]:
+            value=f.get(k,'').strip()
+            if len(value)>n:raise ValueError('متن سربرگ طولانی است.')
+            d[k]=value
+        for k,opts in [('size',['A4','A5']),('layout',['landscape','portrait']),('design',['formal','minimal','eco'])]:
+            if f.get(k) not in opts:raise ValueError('نوع چاپ نامعتبر است.')
+            d[k]=f[k]
+        if not re.fullmatch('#[0-9a-fA-F]{6}',f.get('color','')):raise ValueError('رنگ معتبر نیست.')
+        d.update(color=f['color'],signature='signature' in f)
+        if 'clear' in f:d.pop('logo',None)
+        if request.files.get('logo'):
+            b=request.files['logo'].read();photo(b)
+            im=ImageOps.exif_transpose(Image.open(io.BytesIO(b)));im.thumbnail((360,180));buf=io.BytesIO();im.convert('RGBA').save(buf,'PNG')
+            d['logo']=base64.b64encode(buf.getvalue()).decode()
+        setoption(uid,'brand',d);flash('سربرگ و قالب چاپ ذخیره شد.');return redirect('/branding')
+    return render_template('brand.html',page='settings',b=d)
+
+@app.get('/branding/logo')
+def brand_logo():
+    import base64
+    logo=option(g.u['id'],'brand').get('logo')
+    if not logo:abort(404)
+    return send_file(io.BytesIO(base64.b64decode(logo)),mimetype='image/png')
+
+@app.route('/check/<cid>/swap',methods=['GET','POST'])
+def swap(cid):
+    r=find(cid);uid=g.u['id']
+    if r['status'] not in (statuses[0],statuses[2]):raise ValueError('فقط چک در انتظار وصول یا برگشتی قابل تعویض است.')
+    if request.method=='GET':return render_template('swap.html',r=r)
+    f=request.form;items=[]
+    for n in f.getlist('row'):
+        if not re.fullmatch('[0-9]{1,5}',n):abort(400)
+        file=request.files.get('img'+n)
+        items.append(({k:f.get(k+n,'') for k in ['num','sayad','amount','issued','due','person','medium','owner','phone','note','project']},file.read() if file else None))
+    exchange(uid,cid,f.get('rev'),f.get('reason',''),items,f.get('ack'))
+    return {'url':'/exchanges/'+cid}
+
+@app.get('/exchanges')
+@app.get('/exchanges/<cid>')
+def exchanges(cid=None):
+    uid=g.u['id']
+    with db(uid) as c:
+        if not cid:
+            tab=request.args.get('tab','active')
+            if tab not in ('active','renew','archive'):abort(400)
+            q=request.args.get('q','').strip()[:100]
+            p=max(1,min(1000000,request.args.get('p',1,type=int)))
+            args=[]
+            if tab=='active':
+                sql='select id,num,person,kind,amount,due,status,sayad from checks where status in (?,?)'
+                args.extend([statuses[0],statuses[2]])
+                if q:sql+=' and id in (select cid from lookup where instr(value,?)>0)';args.append(norm(q))
+                sql+=' order by due,rowid desc'
+            else:
+                if tab=='archive':
+                    sql="select id,ts,reason,json_extract(original,'$.person') person,json_extract(original,'$.num') num,json_extract(original,'$.sayad') sayad from exchanges"
+                else:
+                    sql="""with entries as (
+                        select id,person,num,sayad,history,0 archived from checks where instr(history,'تمدید • ')
+                        union all select id,json_extract(original,'$.person'),json_extract(original,'$.num'),json_extract(original,'$.sayad'),json_extract(original,'$.history'),1 from exchanges where instr(original,'تمدید • '))
+                        select e.id,person,num,sayad,archived,json_extract(j.value,'$[3]') reason,coalesce(json_extract(j.value,'$[4]'),json_extract(j.value,'$[0]')) ts,j.key seq from entries e,json_each(e.history) j where json_extract(j.value,'$[3]') like 'تغییر موعد از % • تمدید • %'"""
+                sql='select * from ('+sql+')'
+                if q:sql+=" where instr(norm(person||' '||num||' '||coalesce(sayad,'')),?)>0";args.append(norm(q))
+                sql+=' order by ts desc,id'+(',seq desc' if tab=='renew' else '')
+            rs=c.execute(sql+' limit 21 offset ?',args+[(p-1)*20]).fetchall()
+            return render_template('hub.html',page='exchange',rs=rs[:20],more=len(rs)>20,q=q,tab=tab,p=p)
+        x=one(c,'select * from exchanges where id=?',cid)
+        if not x:abort(404)
+        r=json.loads(x['original']);kids=json.loads(x['children']);parent=parent_of(c,cid)
+        files=[f[0] for f in c.execute('select hash from files where cid=?',(cid,))]
+        if request.args.get('pic'):
+            h=request.args['pic']
+            if h not in files+[r['pic']]:abort(404)
+            pic=one(c,'select original,preview from pics where hash=?',h);dl='download' in request.args
+            return send_file(io.BytesIO(pic[0 if dl else 1]),mimetype='application/octet-stream' if dl else 'image/webp',as_attachment=dl,download_name='original.'+Image.open(io.BytesIO(pic[0])).format.lower())
+        if 'pdf' in request.args:return send_file(io.BytesIO(pdf(kids,uid,dict(num=r['num'],ts=x['ts'],reason=x['reason'],amount=r['amount'],person=r['person'],due=r['due']))),mimetype='application/pdf',download_name='exchange.pdf')
+        for kid in kids:
+            kid['live']=one(c,'select status,num from checks where id=?',kid['id']);kid['next']=one(c,'select id from exchanges where id=?',kid['id'])
+    return render_template('exchanges.html',page='exchange',r=r,x=x,kids=kids,parent=parent,files=files)
+
+@app.post('/follow')
+def follow_settings():
+    f=request.form;cfg=dict(enabled='enabled' in f)
+    for k,low,high in [('gap',1,168),('limit',1,30),('start',0,23),('end',0,23)]:
+        n=f.get(k,type=int)
+        if n is None or not low<=n<=high:raise ValueError('زمان یا سقف نامعتبر است.')
+        cfg[k]=n
+    setoption(g.u['id'],'follow',cfg);flash('زمان‌بندی پیگیری ذخیره شد.');return redirect('/alerts')
+
+@app.route('/check/<cid>/delay',methods=['GET','POST'])
+def delay_alert(cid):
+    if request.method=='GET':return render_template('delay.html',r=find(cid))
+    f=request.form;msg=snooze(g.u['id'],cid,f.get('op'),f.get('custom',''),f['rev'])
+    return {'id':cid,'msg':msg}
+
+@app.route('/check/<cid>/renew',methods=['GET','POST'])
+def renew(cid):
+    uid=g.u['id'];r=dict(find(cid))
+    if r['status'] not in (statuses[0],statuses[2]):raise ValueError('فقط چک در انتظار وصول یا برگشتی قابل تمدید است.')
+    if request.method=='GET':return render_template('renew.html',r=r)
+    f=request.form;due=date(f.get('due',''));reason=f.get('reason','').strip()
+    if not reason or len(reason)>450:raise ValueError('دلیل تمدید را در حداکثر ۴۵۰ نویسه بنویسید.')
+    if due<=r['due'] or due<today():raise ValueError('موعد باید بعد از سررسید قبلی و حداقل امروز باشد. دلیل تمدید ضروری است.')
+    if f.get('rev')!=r['rev']:raise ValueError('چک تغییر کرده است. دوباره باز کنید.')
+    r.update(rev=f['rev'],status=statuses[0],due=due,reason='تمدید • '+reason)
+    for a in r['alerts'].split(','):r['a'+a]=1
+    warn=[]
+    with db(uid) as c:
+        c.execute('begin immediate');save(uid,r,cid,conn=c,warnings=warn);verify_review(uid,warn,f.get('ack'),r)
+    audit(uid,'تمدید سررسید',cid);return dict(id=cid,msg='موعد جدید ثبت شد.')

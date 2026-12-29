@@ -5,7 +5,7 @@ const post=async(url,data={})=>{
  let body=data instanceof FormData?data:new URLSearchParams(data);body.set('csrf',csrf);
  const r=await fetch(url,{method:'POST',body,headers:{'X-Tisa':'1'}});
  if(r.redirected){location.assign(r.url);return {}}
- const res=await r.json().catch(()=>({}));if(!r.ok)throw Error(res.error||'درخواست انجام نشد؛ دوباره تلاش کنید.');return res;
+ const res=await r.json().catch(()=>({}));if(res.review && confirm('هشدار ثبت گروهی\n'+res.error+'\nتأیید و ثبت همه؟')){body.set('ack',res.review);return post(url,body)}if(!r.ok)throw Error(res.error||'درخواست انجام نشد؛ دوباره تلاش کنید.');return res;
 };
 const pref=k=>localStorage.getItem('ti-'+k),set=(k,v)=>localStorage.setItem('ti-'+k,v);
 const theme=()=>{document.body.classList.toggle('night',pref('night')==='1');document.body.classList.toggle('masked',pref('mask')==='1')};theme();

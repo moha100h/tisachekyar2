@@ -166,6 +166,14 @@ def db(uid=None):
                 create table if not exists filters(name text primary key,value text);
                 create table if not exists batches(k text primary key);
                 pragma user_version=26; commit;""")
+        if uid and not c.execute("select 1 from sqlite_master where name='exchanges'").fetchone():
+            c.executescript("""begin immediate;
+            create table if not exists exchanges(id text primary key,ts text,reason text,original text,children text);
+            create unique index if not exists prior_say on exchanges(json_extract(original,'$.sayad')) where json_extract(original,'$.sayad')!='';
+            create table if not exists options30(k text primary key,v text);
+            create table if not exists follow(cid text primary key references checks(id) on delete cascade,due text,at integer,n integer,muted integer);
+            create trigger if not exists reset_follow after update of due,status on checks when new.due!=old.due or new.status!=old.status begin delete from follow where cid=old.id;end;
+            commit;""")
         with c:
             yield c
     finally:
@@ -207,7 +215,7 @@ def photo(b):
         )
 
 
-def save(uid, f, cid=None, image=None, extra=(), drop=(), conn=None):
+def save(uid, f, cid=None, image=None, extra=(), drop=(), conn=None, warnings=None):
     r = {}
     for k, opts in dict(
         kind=kinds,
@@ -270,14 +278,20 @@ def save(uid, f, cid=None, image=None, extra=(), drop=(), conn=None):
             c.execute(
                 "insert or ignore into pics values(?,?,?)", (r["pic"], image, preview)
             )
+        if r['sayad'] and (one(c,"select 1 from exchanges where json_extract(original,'$.sayad')=?",r['sayad']) or one(c,'select 1 from checks where sayad=? and id<>?',r['sayad'],r['id'])):raise ValueError('شناسه صیادی تکراری است.')
+        if old and (r['amount']!=old['amount'] or r['kind']!=old['kind']) and parent_of(c,cid):raise ValueError('مبلغ و جهت چک جایگزین برای حفظ تراز ثابت است.')
+        if warnings is not None: warnings.extend(inspect_row(c,r,old))
         h = json.loads(old["history"]) if old else []
-        if not old or any(old[k] != r[k] for k in ["status", "recipient"]):
+        if not old or any(old[k] != r[k] for k in ["status", "recipient", "due"]):
             when = date(f.get("changed") or today())
             comment = f.get("reason", "").strip()
             if len(comment) > 500:
                 raise ValueError("توضیح حداکثر ۵۰۰ نویسه است.")
             if when > today():
                 raise ValueError("تاریخ تغییر نمی‌تواند در آینده باشد.")
+            if old and old['due']!=r['due']:
+                comment='تغییر موعد از '+fa(old['due'])+' به '+fa(r['due'])+' • '+comment
+                c.execute('delete from sent where cid=?',(cid,))
             h.append(
                 [
                     when + now().strftime(" %H:%M") if when == today() else when,
@@ -316,7 +330,7 @@ def save(uid, f, cid=None, image=None, extra=(), drop=(), conn=None):
 def clean(c):
     c.execute("""delete from pics where not exists(select 1 from checks where pic=pics.hash)
             and not exists(select 1 from files where files.hash=pics.hash)
-            and not exists(select 1 from trash where json_extract(payload,'$.row.pic')=pics.hash)""")
+            and not exists(select 1 from exchanges where json_extract(original,'$.pic')=pics.hash) and not exists(select 1 from trash where json_extract(payload,'$.row.pic')=pics.hash)""")
 
 
 def get(uid, cid):
@@ -391,11 +405,25 @@ helpers = dict(
 )
 
 
-def pdf(rs):
+def pdf(rs,uid=None,receipt=None):
     if not rs:
         raise ValueError("چکی برای چاپ نیست.")
-    html = tpl.get_template("bill.html").render(rs=rs, **helpers)
-    return HTML(string=html, base_url=str(root) + "/").write_pdf()
+    return invoice_document(rs,option(uid,'brand') if uid else {},receipt).write_pdf()
+
+
+def invoice_document(rs,brand,receipt=None):
+    # Measure the actual localized running bands with the same fonts and paper width.
+    from math import ceil
+    template=tpl.get_template('bill.html')
+    printed=stamp()
+    def render(probe,top,bottom):
+        html=template.render(rs=rs,brand=brand,receipt=receipt,printed=printed,
+                             probe=probe,top=top,bottom=bottom,**helpers)
+        return HTML(string=html,base_url=str(root)+'/').render()
+    bands=render(True,0,0).pages[0]._page_box.children[0].children[0].children
+    top=ceil(bands[0].margin_height()+9*96/25.4)
+    bottom=ceil(bands[1].margin_height()+16*96/25.4)
+    return render(False,top,bottom)
 
 
 def archives(uid):
@@ -424,7 +452,7 @@ def archive_zip(uid,file,write=False):
 
 
 def image_keys(data):
-    return {r['pic'] for r in data['checks'] if r['pic']} | {r['hash'] for r in data.get('files',[])} | {json.loads(r['payload'])['row']['pic'] for r in data.get('trash',[])} - {None}
+    return {json.loads(x['original'])['pic'] for x in data.get('exchanges',[]) if json.loads(x['original'])['pic']} | {r['pic'] for r in data['checks'] if r['pic']} | {r['hash'] for r in data.get('files',[])} | {json.loads(r['payload'])['row']['pic'] for r in data.get('trash',[])} - {None}
 
 
 def build_zip(uid):
@@ -437,7 +465,7 @@ def build_zip(uid):
         ):
             c.execute("begin")
             data = {"owner": uid, "v": 1}
-            for table in ["checks", "sent", "files", "trash", "stars", "filters"]:
+            for table in ["checks", "sent", "files", "trash", "stars", "filters", "exchanges", "options30", "follow"]:
                 data[table] = [
                     dict(x)
                     for x in c.execute("select * from " + table + " order by rowid")
@@ -510,12 +538,12 @@ def restore(uid, file, protect=False, chat=None):
                     raise ValueError()
                 c.execute("delete from submissions")
                 c.execute("delete from checks")
-                for t in ("files","trash","stars","filters"): c.execute("delete from "+t)
+                for t in ("files","trash","stars","filters","exchanges","options30","follow"): c.execute("delete from "+t)
                 c.execute("delete from pics")
                 for h in pics:
                     b = z.read(h)
                     c.execute("insert into pics values(?,?,?)", (h, b, photo(b)))
-                for table in ["checks", "sent", "files", "trash", "stars", "filters"]:
+                for table in ["checks", "sent", "files", "trash", "stars", "filters", "exchanges", "options30", "follow"]:
                     for x in data.get(table,[]):
                         if table == "checks":
                             x["rev"] = ident()
@@ -583,12 +611,15 @@ def to_trash(uid,cid,rev):
     return True
 
 
-def undo(uid,cid):
+def undo(uid,cid,rev=None):
     with db(uid) as c:
         c.execute('begin immediate');sweep(c)
         x=one(c,'select payload from trash where id=?',cid)
         if not x: raise ValueError('این چک دیگر قابل بازیابی نیست.')
-        data=json.loads(x[0]);r=data['row'];r['rev']=ident()
+        data=json.loads(x[0]);r=data['row']
+        if rev and rev!=r['rev'] or one(c,'select 1 from exchanges where id=?',cid):raise ValueError('نسخه حذف‌شده تغییر کرده است.')
+        r['rev']=ident()
+        if r['sayad'] and one(c,"select 1 from exchanges where json_extract(original,'$.sayad')=?",r['sayad']):raise ValueError('صیادی در سوابق تعویض استفاده شده است.')
         try:c.execute('insert into checks('+','.join(r)+') values('+','.join(':'+k for k in r)+')',r)
         except sqlite3.IntegrityError:raise ValueError('شماره صیادی قبلاً ثبت شده است. ابتدا تداخل را رفع کنید.')
         c.executemany('insert into sent values(?,?,?)',data['sent'])
@@ -615,3 +646,88 @@ def push_key():
             key=ec.generate_private_key(ec.SECP256R1());c.execute("insert into config values('vapid',?)",(key.private_bytes(ser.Encoding.PEM,ser.PrivateFormat.PKCS8,ser.NoEncryption()),))
     enc=lambda x:base64.urlsafe_b64encode(x).rstrip(b'=').decode()
     return enc(key.private_numbers().private_value.to_bytes(32,'big')),enc(key.public_key().public_bytes(ser.Encoding.X962,ser.PublicFormat.UncompressedPoint))
+
+# Calendar snapshot: python-holidays IR 0.111, 2020-2037. Lunar dates are estimates.
+calendar30=json.loads((root/'templates/holidays.json').read_text())
+def inspect_row(c,r,old=None):
+    out=[];cid=r['id']
+    if not old or any(old[k]!=r[k] for k in ('person','num','amount')):
+        if one(c,'select 1 from checks where num=? and amount=? and norm(person)=? and id<>?',r['num'],r['amount'],norm(r['person']),cid):out.append('همین شماره، مبلغ و طرف حساب قبلاً ثبت شده است.')
+        n,total=one(c,'select count(*),exact_sum(amount) from checks where person=? and id<>?',r['person'],cid)
+        if n and r['amount']*n>=10*int(total):out.append('مبلغ دست‌کم ۱۰ برابر میانگین این شخص است؛ تعداد صفرها را بررسی کنید.')
+    if not old or old['due']!=r['due']:
+        dt=jd.date(*map(int,r['due'].split('/'))).togregorian()
+        if r['due']<today():out.append('سررسید گذشته است.')
+        if str(dt) in calendar30 or dt.weekday()==4:out.append('احتمال تعطیلی: '+calendar30.get(str(dt),'جمعه'))
+    if r['pic'] and (not old or old['pic']!=r['pic']) and one(c,"select 1 from checks where pic=? and id<>? union all select 1 from files where hash=? and cid<>? union all select 1 from exchanges where json_extract(original,'$.pic')=?",r['pic'],cid,r['pic'],cid,r['pic']):out.append('همین تصویر قبلاً استفاده شده است.')
+    return ['شماره '+fa(r['num'])+' • '+x for x in out]
+
+class Review(ValueError):
+    def __init__(self,items,key):
+        self.key=key
+        super().__init__('\n'.join(items[:12])+ ('\nو '+fa(len(items)-12)+' هشدار دیگر' if len(items)>12 else ''))
+
+def verify_review(uid,items,ack,form):
+    if not items:return
+    key=sign(json.dumps([uid,items,dict(form)],sort_keys=True,default=str).encode())
+    if key!=ack:raise Review(items,key)
+
+def option(uid,k):
+    with db(uid) as c:r=one(c,'select v from options30 where k=?',k)
+    return json.loads(r[0]) if r else {}
+
+def setoption(uid,k,d):
+    with db(uid) as c:c.execute('insert or replace into options30 values(?,?)',(k,json.dumps(d,ensure_ascii=False)))
+
+def parent_of(c,cid):
+    return one(c,"select e.* from exchanges e,json_each(e.children) j where json_extract(j.value,'$.id')=?",cid)
+
+def exchange(uid,cid,rev,reason,items,ack=''):
+    if not reason.strip() or len(reason)>500 or not 1<=len(items)<=12:raise ValueError('دلیل و یک تا ۱۲ جایگزین لازم است.')
+    with db(uid) as c:
+        c.execute('begin immediate')
+        r=one(c,'select * from checks where id=? and rev=?',cid,rev)
+        if not r or r['status'] not in (statuses[0],statuses[2]):raise ValueError('فقط چک در جریان یا برگشتی با نسخه فعلی قابل تعویض است.')
+        kids=[];warn=[];seen=set();forms=[]
+        for data,img in items:
+            f=dict(r);f.update(data);f.update(kind=r['kind'],status=statuses[0],recipient='',reason='جایگزین چک '+r['num'])
+            for a in r['alerts'].split(','):f['a'+a]=1
+            if norm(f['num']) in seen|{r['num']}:raise ValueError('شماره جایگزین‌ها باید متفاوت باشد.')
+            seen.add(norm(f['num']));forms.append([data,digest(img) if img else ''])
+            child=save(uid,f,image=img,conn=c,warnings=warn)
+            kids.append(dict(one(c,'select id,num,sayad,person,issued,due,kind,amount,status,recipient,medium,owner,phone,note,project from checks where id=?',child)))
+        if sum(x['amount'] for x in kids)!=r['amount']:raise ValueError('جمع جایگزین‌ها باید دقیقاً برابر مبلغ اصلی باشد.')
+        verify_review(uid,warn,ack,dict(rev=rev,forms=forms))
+        c.execute('insert into exchanges values(?,?,?,?,?)',(cid,stamp(),reason,json.dumps(dict(r),ensure_ascii=False),json.dumps(kids,ensure_ascii=False)))
+        c.execute('delete from checks where id=?',(cid,));c.execute('delete from stars where cid=?',(cid,))
+    audit(uid,'تعویض چک',cid);return kids
+
+follow_defaults=dict(enabled=False,gap=3,limit=3,start=22,end=8)
+def follow_config(uid):return {**follow_defaults,**option(uid,'follow')}
+def silent(cfg,clock):
+    a,b=cfg['start'],cfg['end'];h=clock.hour
+    return a<=h<b if a<=b else h>=a or h<b
+
+def snooze(uid,cid,op,custom='',rev=None):
+    dt=now();ts=int(dt.timestamp());at=0
+    if op in ('1','3','24'):at=ts+3600*int(op)
+    elif op=='custom':
+        try:
+            day,hour=norm(custom).split();h,m=map(int,hour.split(':'));d=jd.date(*map(int,date(day).split('/'))).togregorian();at=int(dt.replace(year=d.year,month=d.month,day=d.day,hour=h,minute=m,second=0,microsecond=0).timestamp())
+        except Exception:raise ValueError('نمونه زمان تهران: ۱۴۰۶/۰۱/۰۵ ۱۵:۳۰')
+        if at<=ts:raise ValueError('زمان آینده را وارد کنید.')
+    elif op not in ('stop','reset'):raise ValueError('زمان نامعتبر است.')
+    with db(uid) as c:
+        c.execute('begin immediate');r=one(c,'select * from checks where id=? and status=?',cid,statuses[0])
+        if not r or rev and r['rev']!=rev:raise ValueError('وضعیت چک تغییر کرده است.')
+        if op=='reset':c.execute('delete from follow where cid=?',(cid,))
+        else:c.execute('insert or replace into follow values(?,?,?,?,?)',(cid,r['due'],at,0,int(op=='stop')))
+    return 'یادآوری متوقف شد.' if op=='stop' else 'زمان‌بندی اصلی فعال شد.' if not at else 'یادآوری برای '+fa(jal(datetime.fromtimestamp(at,dt.tzinfo))+datetime.fromtimestamp(at,dt.tzinfo).strftime(' %H:%M'))+' تنظیم شد. ساعات سکوت رعایت می‌شود.'
+
+def follow_time(x):
+    if not x:return ''
+    if x['muted']:return 'متوقف'
+    if not x['at']:return 'پایان پیگیری'
+    dt=datetime.fromtimestamp(x['at'],ZoneInfo('Asia/Tehran'));return fa(jal(dt)+dt.strftime(' %H:%M'))
+def follow_list(uid):
+    with db(uid) as c:return [(r,follow_time(r)) for r in c.execute('select * from follow join checks on cid=id order by at')]
