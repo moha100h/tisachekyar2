@@ -436,7 +436,7 @@ def rows(uid, f, page=None, size=40):
             totals = {x[0]:int(x[2]) for x in sums}
             pages = max(1,(count+size-1)//size)
             page = max(1,min(page,pages))
-            cols = 'id,kind,amount,person,project,num,sayad,status,due'
+            cols = 'id,rev,kind,amount,person,project,num,sayad,status,due'
             res = c.execute(q.replace('select *','select '+cols)+' order by '+order+',rowid desc limit ? offset ?',p+[size,(page-1)*size]).fetchall()
             return res,count,[totals.get(k,0) for k in kinds],page,pages
         res = c.execute(q + " order by " + order + ",rowid desc", p).fetchall()
@@ -740,7 +740,7 @@ def setoption(uid,k,d):
 def parent_of(c,cid):
     return one(c,"select e.* from exchanges e,json_each(e.children) j where json_extract(j.value,'$.id')=?",cid)
 
-def exchange(uid,cid,rev,reason,items,ack=''):
+def exchange(uid,cid,rev,reason,items,ack='',log_event=True):
     if not reason.strip() or len(reason)>500 or not 1<=len(items)<=12:raise ValueError('دلیل و یک تا ۱۲ جایگزین لازم است.')
     with db(uid) as c:
         c.execute('begin immediate')
@@ -758,7 +758,8 @@ def exchange(uid,cid,rev,reason,items,ack=''):
         verify_review(uid,warn,ack,dict(rev=rev,forms=forms))
         c.execute('insert into exchanges values(?,?,?,?,?)',(cid,stamp(),reason,json.dumps(dict(r),ensure_ascii=False),json.dumps(kids,ensure_ascii=False)))
         c.execute('delete from checks where id=?',(cid,));c.execute('delete from stars where cid=?',(cid,))
-    audit(uid,'تعویض چک',cid);return kids
+    if log_event:audit(uid,'تعویض چک',cid)
+    return kids
 
 follow_defaults=dict(enabled=False,gap=3,limit=3,start=22,end=8)
 def follow_config(uid):return {**follow_defaults,**option(uid,'follow')}
@@ -789,3 +790,17 @@ def follow_time(x):
     dt=datetime.fromtimestamp(x['at'],ZoneInfo('Asia/Tehran'));return fa(jal(dt)+dt.strftime(' %H:%M'))
 def follow_list(uid):
     with db(uid) as c:return [(r,follow_time(r)) for r in c.execute('select * from follow join checks on cid=id order by at')]
+
+def extend_due(uid,cid,f):
+    old=get(uid,cid)
+    if not old or old['status'] not in (statuses[0],statuses[2]):raise ValueError('این چک قابل تمدید نیست.')
+    r=dict(old)
+    due=date(f.get('due',''));reason=f.get('reason','').strip()
+    if not reason or len(reason)>450:raise ValueError('دلیل تمدید را در حداکثر ۴۵۰ نویسه بنویسید.')
+    if due<=r['due'] or due<today():raise ValueError('موعد باید بعد از سررسید قبلی و حداقل امروز باشد. دلیل تمدید ضروری است.')
+    if f.get('rev')!=r['rev']:raise ValueError('چک تغییر کرده است. دوباره باز کنید.')
+    r.update(rev=f['rev'],status=statuses[0],due=due,reason='تمدید • '+reason)
+    for a in r['alerts'].split(','):r['a'+a]=1
+    warn=[]
+    with db(uid) as c:
+        c.execute('begin immediate');save(uid,r,cid,conn=c,warnings=warn);verify_review(uid,warn,f.get('ack'),r)

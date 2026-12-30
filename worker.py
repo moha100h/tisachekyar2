@@ -320,9 +320,12 @@ def manage(uid,chat,m,action,mode):
             with db() as c:c.execute('update users set mode=? where id=? and chat=?',('draft:'+key,uid,chat))
             return draft(uid,chat,'draft:'+key,m,'add:'+key+':open',True)
         if op=='menu':
-            return tell(chat,line(r)+'\nیک عملیات انتخاب کنید.',pad([btn('✅ وصول شد','manage:paid:'+cid),btn('برگشت خورد','manage:bounce:'+cid,'danger')],[btn('واگذاری','manage:give:'+cid),btn('در انتظار وصول','manage:pending:'+cid)],[btn('باطل شد','manage:void:'+cid),btn('✏️ ویرایش','manage:edit:'+cid)],[btn('سوابق','manage:history:'+cid),btn('حذف','manage:delete:'+cid,'danger')],parent='show:'+cid))
+            return tell(chat,line(r)+'\nیک عملیات انتخاب کنید.',pad([btn('✅ وصول شد','manage:paid:'+cid),btn('برگشت خورد','manage:bounce:'+cid,'danger')],[btn('واگذاری','manage:give:'+cid),btn('در انتظار وصول','manage:pending:'+cid)],[btn('باطل شد','manage:void:'+cid),btn('✏️ ویرایش','manage:edit:'+cid)],[btn('سوابق','manage:history:'+cid),btn('حذف','manage:delete:'+cid,'danger')],*([[btn('تمدید سررسید','manage:renew:'+cid),btn('تعویض چک','manage:swap:'+cid)]] if r['status'] in (statuses[0],statuses[2]) else []),parent='show:'+cid))
         state=dict(cid=cid,op=op,rev=r['rev'],summary=line(r),step={'undo':'confirm','delete':'confirm','give':'recipient','delay':'clock'}.get(op,'date'))
         state['status']=dict(paid=statuses[1],bounce=statuses[2],give=statuses[4],pending=statuses[0],void=statuses[3],delete='انتقال به زباله‌دان',undo='بازگردانی چک',delay='پیگیری').get(op)
+        if op in ('renew','swap'):
+            if r['status'] not in (statuses[0],statuses[2]):return tell(chat,'این وضعیت قابل تمدید یا تعویض نیست.')
+            state.update(status='تمدید سررسید' if op=='renew' else 'تعویض چک',step='newdue' if op=='renew' else 'number',amount=r['amount'],oldnum=r['num'],olddue=r['due'],kids=[])
         if not state['status']:return
     else:
         state=recall(uid,chat,'manage',prior)
@@ -335,7 +338,37 @@ def manage(uid,chat,m,action,mode):
             views.pop(prior,None);return tell(chat,'عملیات لغو شد.')
         if t.startswith('/') or t in tabs:return retry(chat,'برای لغو /cancel را بفرستید.')
         try:
-            if step=='recipient':
+            if step=='number':
+                num=norm(t)
+                if not num or len(num)>40 or num in [state['oldnum']]+[x['num'] for x in state['kids']]:raise ValueError('شماره متفاوت و حداکثر ۴۰ نویسه باشد.')
+                state.update(num=num,step='sayad35')
+            elif step=='sayad35':
+                v='' if action=='do:empty' else norm(t)
+                if action!='do:empty' and not re.fullmatch('[0-9]{16}',v):raise ValueError('شناسه ۱۶ رقمی لازم است.')
+                if v:
+                    with db(uid) as d:
+                        if any(k['sayad']==v for k in state['kids']) or one(d,"select 1 from checks where sayad=? union all select 1 from exchanges where json_extract(original,'$.sayad')=?",v,v):raise ValueError('شناسه تکراری است.')
+                state.update(sayad=v,step='amount35')
+            elif step=='amount35':
+                left=state['amount']-sum(int(x['amount']) for x in state['kids'])
+                v=str(left) if action=='do:left' else re.sub('[,٬ ]','',norm(t))
+                if not re.fullmatch('[0-9]{1,18}',v) or not 0<int(v)<=left or len(state['kids'])==11 and int(v)!=left:raise ValueError('مبلغ مثبت و حداکثر مانده باشد؛ چک دوازدهم باید مانده را کامل کند.')
+                state.update(value=v,step='issued35')
+            elif step=='issued35':state.update(issued=date(today() if action=='do:today' else t),step='newdue')
+            elif step=='newdue':
+                day=date(t)
+                if op=='renew':
+                    if day<=state['olddue'] or day<today():raise ValueError('تاریخ باید پس از موعد قبلی و حداقل امروز باشد.')
+                    state.update(newday=day,step='why35')
+                else:
+                    if day<state['issued']:raise ValueError('سررسید پیش از صدور است.')
+                    child=dict(num=state['num'],sayad=state['sayad'],amount=state['value'],issued=state['issued'],due=day)
+                    state['kids']=state['kids']+[child]
+                    state['step']='number' if sum(int(x['amount']) for x in state['kids'])<state['amount'] else 'why35'
+            elif step=='why35':
+                if not t or len(t)>450:raise ValueError('دلیل در ۱ تا ۴۵۰ نویسه لازم است.')
+                state.update(reason=t,step='confirm')
+            elif step=='recipient':
                 if not 1<=len(t)<=100:raise ValueError('نام گیرنده تا ۱۰۰ نویسه لازم است.')
                 state.update(recipient=t,step='date')
             elif step=='date':
@@ -357,7 +390,9 @@ def manage(uid,chat,m,action,mode):
                 with db() as con:
                     con.execute('begin immediate')
                     if not one(con,'select 1 from users where id=? and chat=? and mode=?',uid,chat,mode):return
-                    if op=='undo':undo(uid,cid,state['rev'])
+                    if op=='renew':extend_due(uid,cid,dict(due=state['newday'],reason=state['reason'],rev=state['rev'],ack=state.get('ack')))
+                    elif op=='swap':exchange(uid,cid,state['rev'],state['reason'],[(k,None) for k in state['kids']],state.get('ack'),log_event=False)
+                    elif op=='undo':undo(uid,cid,state['rev'])
                     elif op=='delete':
                         if not to_trash(uid,cid,state['rev']):raise ValueError('چک تغییر کرده است.')
                     elif op=='delay':msg=snooze(uid,cid,state['delay'],state.get('custom',''),state['rev'])
@@ -370,7 +405,10 @@ def manage(uid,chat,m,action,mode):
                         save(uid,f,cid)
                     con.execute('update users set mode=null where id=?',(uid,))
                 views.pop(prior,None);audit(uid,'تلگرام • '+state['status'],cid)
+                if op=='swap':return tell(chat,msg,pad([btn('رسید تعویض PDF','receipt:'+cid),btn('دفتر چک','nav:book')]))
                 return tell(chat,msg,pad([btn('مشاهده چک','show:'+cid)] if op!='delete' else [btn('زباله‌دان','bin:0')]))
+        except Review as err:
+            state.update(error='⚠️ '+str(err)+' • در صورت پذیرش دوباره تأیید کنید.',ack=err.key)
         except ValueError as err:
             if step=='confirm' and state.get('delay')=='custom':state['step']='custom'
             else:return retry(chat,str(err)+'\nبرای لغو /cancel بفرستید.')
@@ -379,8 +417,17 @@ def manage(uid,chat,m,action,mode):
     if step=='confirm':views[key]=(time.monotonic()+90,*views[key][1:])
     with db() as c:c.execute('update users set mode=? where id=? and chat=?',('manage:'+key,uid,chat))
     views.pop(prior,None)
-    hint=dict(date='تاریخ شمسی تغییر • نمونه ۱۴۰۵/۰۶/۰۵',reason='دلیل یا توضیحات تغییر را بنویسید',recipient='نام گیرنده واگذاری را بفرستید',clock='زمان یادآوری را انتخاب کنید',custom='زمان تهران • نمونه ۱۴۰۶/۰۱/۰۵ ۱۵:۳۰',confirm='تأیید نهایی • مهلت ۹۰ ثانیه')[step]
+    hint=dict(number='شماره چک جایگزین '+fa(len(state.get('kids',[]))+1)+' را بفرستید.',sayad35='شناسه صیادی ۱۶ رقمی یا بدون شناسه',amount35='مبلغ به ریال؛ برای تقسیم، کمتر از مانده وارد کنید.',issued35='تاریخ صدور جایگزین • سال/ماه/روز',newdue='سررسید جدید شمسی • نمونه ۱۴۰۶/۰۳/۲۰',why35='دلیل عملیات را وارد کنید.',date='تاریخ شمسی تغییر • نمونه ۱۴۰۵/۰۶/۰۵',reason='دلیل یا توضیحات تغییر را بنویسید',recipient='نام گیرنده واگذاری را بفرستید',clock='زمان یادآوری را انتخاب کنید',custom='زمان تهران • نمونه ۱۴۰۶/۰۱/۰۵ ۱۵:۳۰',confirm='تأیید نهایی • مهلت ۹۰ ثانیه')[step]
     keys=[]
+    if op in ('renew','swap'):
+        if op=='swap':
+            left=state['amount']-sum(int(x['amount']) for x in state['kids'])
+            hint+='\nمانده: '+money(left)+' ریال • مشخصات طرف حساب و پروژه حفظ می‌شود. تصویر اصل فقط در بایگانی می‌ماند.'
+            if step=='sayad35':keys=[[btn('بدون شناسه','do:empty')]]
+            if step=='amount35':keys=[[btn('کل مانده','do:left')]]
+            if step=='issued35':keys=[[btn('امروز','do:today')]]
+            for k in state['kids']:hint+='\n'+fa(k['num'])+' • '+fa(k['sayad'] or '—')+' • '+money(int(k['amount']))+' ریال • '+fa(k['issued'])+' ← '+fa(k['due'])
+        elif state.get('newday'):hint+='\nموعد جدید: '+fa(state['newday'])+' • در انتظار وصول'
     if step=='clock':keys=[[btn('یک ساعت بعد','do:1'),btn('سه ساعت بعد','do:3')],[btn('فردا','do:24'),btn('زمان دلخواه','do:custom')],[btn('توقف این چک','do:stop','danger'),btn('تنظیم اصلی','do:reset')]]
     if step=='date':keys=[[btn('امروز','do:today')]]
     if step=='reason':keys=[[btn('بدون توضیح','do:skip')]]
@@ -468,7 +515,7 @@ def dispatch(u,chat,m,t):
         return panel(uid,chat,section,m.get('message_id') if cb else None)
     if nav in ('star','recent','today'):
         return listing(uid,chat,{'star':dict(star=True,_label='نشان‌شده‌ها'),'recent':dict(sort='latest',_label='آخرین ثبت‌ها'),'today':dict(start=today(),end=today(),status=statuses[0],_label='سررسید امروز')}[nav])
-    if not cb and t in ('/help','📖 راهنما','راهنما'):return tell(chat,'چک‌یار تیسا | راهنمای سریع\nدفتر چک ← نام چک ← مدیریت برای ویرایش، سوابق، تغییر وضعیت و حذف. بازیابی از حساب و راهنما ← زباله‌دان. سررسیدها ← پیگیری برای تعویق یا توقف. برای عملیات، در پنل به منو ← تعویض و تمدید ← انتخاب چک بروید. تنظیم قالب چاپ در تنظیمات پنل است. دریافت رسید از گزارش‌ها ← رسیدهای تعویض.\nهمه گزینه‌ها در منوی پایین هستند. برای تایپ، نماد صفحه‌کلید کنار کادر پیام را بزنید. اگر متن دقیقاً هم‌نام دکمه ثبت است، ابتدای آن = بگذارید.\n/new ثبت چک با مبلغ ریالی و تاریخ شمسی\nتا تأیید نهایی چیزی ثبت نمی‌شود. هر مرحله ۱۵ دقیقه فرصت دارد. خروج به منو یا ارسال /cancel پیش‌نویس را لغو می‌کند.\n/cancel انصراف\n/menu منوی اصلی\n/backup پشتیبان‌گیری\nبرای جست‌وجو نام یا شماره چک را بفرستید. هنگام بازگردانی ابتدا در امنیت پنل مجوز بگیرید.')
+    if not cb and t in ('/help','📖 راهنما','راهنما'):return tell(chat,'چک‌یار تیسا | راهنمای سریع\nدفتر چک ← نام چک ← مدیریت برای ویرایش، سوابق، تغییر وضعیت و حذف. بازیابی از حساب و راهنما ← زباله‌دان. سررسیدها ← پیگیری برای تعویق یا توقف. برای چک در انتظار یا برگشتی، در «مدیریت» روی «تمدید سررسید» یا «تعویض چک» بزنید. در تعویض مبلغ کمتر از مانده یعنی چک دیگری هم اضافه می‌شود. در پایان دلیل را بنویسید و تأیید کنید. تنظیم قالب چاپ در تنظیمات پنل است. دریافت رسید از گزارش‌ها ← رسیدهای تعویض.\nهمه گزینه‌ها در منوی پایین هستند. برای تایپ، نماد صفحه‌کلید کنار کادر پیام را بزنید. اگر متن دقیقاً هم‌نام دکمه ثبت است، ابتدای آن = بگذارید.\n/new ثبت چک با مبلغ ریالی و تاریخ شمسی\nتا تأیید نهایی چیزی ثبت نمی‌شود. هر مرحله ۱۵ دقیقه فرصت دارد. خروج به منو یا ارسال /cancel پیش‌نویس را لغو می‌کند.\n/cancel انصراف\n/menu منوی اصلی\n/backup پشتیبان‌گیری\nبرای جست‌وجو نام یا شماره چک را بفرستید. هنگام بازگردانی ابتدا در امنیت پنل مجوز بگیرید.')
     if not cb and t in ('پشتیبان‌گیری','پشتیبانگیری','/backup'):
         state='فعال' if zip_enabled(uid) else 'خاموش'
         return tell(chat,'پشتیبان‌گیری  •  ارسال خودکار: '+state+'\nفایل شامل اطلاعات و عکس‌های چک‌هاست و رمزگذاری شده است. تنظیم ارسال در پنل قرار دارد.',pad([btn('ساخت و دریافت بکاپ','vault:new','success')],[btn('بازگردانی نسخه قبلی','vault:list')],parent='nav:account'))

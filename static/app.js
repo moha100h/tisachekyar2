@@ -544,7 +544,7 @@ initParts30();
  // Use the same 33-year cycle as the server's jdatetime library.
  const jan=[4];for(let y=1200;y<1600;y++)jan.push((jan.at(-1)+1+Number(leap(y)))%7);
  const picker=document.createElement('dialog');picker.id='jal33';picker.setAttribute('aria-label','انتخاب تاریخ شمسی');
- picker.innerHTML=`<div class="jhead"><strong></strong><button type="button" aria-label="بستن تقویم">×</button></div><div class="jnav"><button aria-label="ماه قبل">→</button><select aria-label="ماه"></select><select aria-label="سال"></select><button aria-label="ماه بعد">←</button></div><div class="jweek">${week.map((w,i)=>`<span title="${w}">${['ش','ی','د','س','چ','پ','ج'][i]}</span>`).join('')}</div><div class="jdays"></div><label hidden>ساعت تهران<input type="time" required></label><div class="jfoot"><button>امروز</button><button>پاک کردن</button></div>`;
+ picker.innerHTML=`<div class="jhead"><strong></strong><button type="button" aria-label="بستن تقویم">×</button></div><div class="jnav"><button aria-label="ماه قبل">→</button><select aria-label="ماه"></select><select aria-label="سال"></select><button aria-label="ماه بعد">←</button></div><div class="jdesc35" aria-live="polite"></div><div class="jweek">${week.map((w,i)=>`<span title="${w}">${['ش','ی','د','س','چ','پ','ج'][i]}</span>`).join('')}</div><div class="jdays"></div><label hidden>ساعت تهران<input type="time" required></label><div class="jfoot"><button>امروز</button><button>پاک کردن</button><button data-plus="1">فردا</button><button data-plus="7">۷ روز بعد</button><button data-plus="30">۳۰ روز بعد</button></div>`;
  document.body.append(picker);
  const [month,year]=$$('select',picker),[prev,next]=$$('.jnav button',picker),[now,clear]=$$('.jfoot button',picker),time=$('input',picker),grid=$('.jdays',picker);
  months.forEach((n,i)=>month.add(new Option(fa(pad(i+1))+' · '+n,i+1)));
@@ -558,13 +558,14 @@ initParts30();
  }
  function draw(){
   year.value=y;month.value=m;prev.disabled=y===1200&&m===1;next.disabled=y===1600&&m===12;
+  $('.jdesc35',picker).textContent=months[m-1]+' '+fa(y)+'  •  '+fa(limit(y,m))+' روز';
   let offset=(jan[y-1200]+Math.min(m-1,6)*31+Math.max(0,m-7)*30)%7;
-  grid.replaceChildren();for(let i=0;i<offset;i++)grid.append(document.createElement('span'));
+  const fragment=document.createDocumentFragment();for(let i=0;i<offset;i++)fragment.append(document.createElement('span'));
   for(let d=1;d<=limit(y,m);d++){
     const b=document.createElement('button'),value=`${y}/${pad(m)}/${pad(d)}`;
     b.textContent=fa(d);b.dataset.day=value;b.setAttribute('aria-label',fa(`${week[(offset+d-1)%7]} ${d} ${months[m-1]} ${y}`));
-    if(value===today)b.setAttribute('aria-current','date');b.setAttribute('aria-pressed',String(value===selected));b.onclick=()=>choose(value);grid.append(b);
-  }
+    if(value===today)b.setAttribute('aria-current','date');b.setAttribute('aria-pressed',String(value===selected));b.onclick=()=>choose(value);fragment.append(b);
+  }grid.replaceChildren(fragment);
  }
  function open(field){
   el=field;today=document.body.dataset.day;
@@ -578,8 +579,17 @@ initParts30();
   selected=a>=1200&&a<=1600&&b>=1&&b<=12&&d>=1&&d<=limit(a,b)?`${a}/${pad(b)}/${pad(d)}`:'';
   [y,m]=(selected||today).split('/').map(Number);
   $('.jhead strong',picker).textContent=el.closest('label')?.firstChild?.textContent.trim()||'انتخاب تاریخ';
-  time.parentElement.hidden=el.name!=='custom';time.value=hour||'09:00';clear.hidden=el.required;draw();picker.showModal();
+  for(const btn of $$('[data-plus]',picker))btn.hidden=el.name==='changed';time.parentElement.hidden=el.name!=='custom';time.value=hour||'09:00';clear.hidden=el.required;draw();picker.showModal();
  }
+ function shift35(value,offset){
+   let [a,b,d]=value.split('/').map(Number);d+=offset;
+   while(d>limit(a,b)){d-=limit(a,b);if(++b===13){b=1;a++}}
+   while(d<1){if(--b===0){b=12;a--}d+=limit(a,b)}
+   return a>=1200&&a<=1600?`${a}/${pad(b)}/${pad(d)}`:'';
+ }
+ for(const b of $$('[data-plus]',picker))b.onclick=()=>choose(shift35(today,+b.dataset.plus));
+ grid.onkeydown=e=>{const step={ArrowLeft:1,ArrowRight:-1,ArrowUp:-7,ArrowDown:7}[e.key];if(!step||!e.target.dataset.day)return;e.preventDefault();const target=shift35(e.target.dataset.day,step);if(!target)return;[y,m]=target.split('/').map(Number);draw();$(`[data-day="${target}"]`,grid).focus()};
+ let sx,sy;grid.ontouchstart=e=>{sx=e.touches[0].clientX;sy=e.touches[0].clientY};grid.ontouchend=e=>{const dx=e.changedTouches[0].clientX-sx;if(Math.abs(dx)>65&&Math.abs(e.changedTouches[0].clientY-sy)<35){e.preventDefault();(dx>0?next:prev).click()}};
  prev.onclick=()=>{if(--m<1){m=12;y--}draw()};next.onclick=()=>{if(++m>12){m=1;y++}draw()};
  year.onchange=()=>{y=+year.value;draw()};month.onchange=()=>{m=+month.value;draw()};
  now.onclick=()=>choose(today);clear.onclick=()=>choose('');$('.jhead button',picker).onclick=()=>picker.close();
@@ -592,4 +602,44 @@ initParts30();
   }
  }
  enhance(document);new MutationObserver(changes=>{for(const c of changes)for(const n of c.addedNodes)if(n.nodeType===1&&!picker.contains(n)&&n.querySelector('input'))enhance(n)}).observe(document.body,{childList:true,subtree:true});
+})();
+;(()=>{
+ const fa35=n=>String(n).replace(/\d/g,d=>'۰۱۲۳۴۵۶۷۸۹'[d]);
+ const mail=$('.again35');
+ if(mail){
+   const end=Date.now()+Number(mail.dataset.wait)*1000,b=$('button',mail);
+   function tick(){const left=Math.max(0,Math.ceil((end-Date.now())/1000));b.disabled=left>0;b.textContent=left?'ارسال مجدد • '+fa35(String(Math.floor(left/60)).padStart(2,'0')+':'+String(left%60).padStart(2,'0')):'ارسال مجدد کد';if(left)setTimeout(tick,500)}
+   tick();return;
+ }
+ if(!$('.sel35'))return;
+ const chosen=new Map();
+ function update(){
+  const bar=$('.sel35');if(!bar)return;
+  const boxes=$$('#results .pick35'),all=$('#all35');let n=0;
+  for(const box of boxes){const key=box.closest('tr').dataset.id;if(chosen.has(key)&&chosen.get(key)!==box.value){chosen.delete(key);message('یک چک تغییر کرده؛ آن را دوباره انتخاب کنید.')}box.checked=chosen.has(key);n+=+box.checked;box.closest('tr').classList.toggle('picked35',box.checked)}
+  all.disabled=!boxes.length;all.checked=!!n&&n===boxes.length;all.indeterminate=n>0&&n<boxes.length;
+  $('strong',bar).textContent=chosen.size?fa35(chosen.size)+' چک انتخاب‌شده':'';
+  for(const b of $$('[data-out]',bar))b.hidden=!chosen.size;
+  for(const a of $$('#results .sectionhead a.btn'))a.hidden=!!chosen.size;
+ }
+ function toggle(box,on){const id=box.closest('tr').dataset.id;if(!on)chosen.delete(id);else if(chosen.size<500)chosen.set(id,box.value);else message('هر بار تا ۵۰۰ چک انتخاب کنید.')}
+ document.addEventListener('change',e=>{
+  if(e.target.matches('.pick35'))toggle(e.target,e.target.checked);
+  else if(e.target.id==='all35')for(const b of $$('#results .pick35'))toggle(b,e.target.checked);
+  else return;update();
+ });
+ document.addEventListener('click',async e=>{
+  const link=e.target.closest('#results .pager a');if(link){e.preventDefault();if(await refresh(link.href,true))$('.sel35').scrollIntoView({block:'center'});return}
+  const b=e.target.closest('[data-out]');if(!b)return;
+  if(b.dataset.out==='reset'){chosen.clear();update();return}
+  if(!chosen.size||b.disabled)return;
+  const download=b.dataset.out==='pdf',tab=download?null:window.open('about:blank','_blank');if(tab){tab.opener=null;tab.document.body.textContent='در حال آماده‌سازی فاکتور…'}
+  const data=new URLSearchParams({csrf:document.body.dataset.token});for(const pair of chosen.values())data.append('selected',pair);
+  const buttons=$$('.sel35 button');buttons.forEach(el=>el.disabled=true);const label=b.textContent;b.textContent='در حال ساخت…';
+  try{
+   const res=await checked('/invoice/pdf',{method:'POST',body:data});if(!res.headers.get('content-type')?.includes('application/pdf'))throw Error('دریافت فاکتور انجام نشد.');
+   const url=URL.createObjectURL(await res.blob());if(tab&&!tab.closed)tab.location.replace(url);else{const a=document.createElement('a');a.href=url;a.download='Tisa-selected.pdf';document.body.append(a);a.click();a.remove()}setTimeout(()=>URL.revokeObjectURL(url),180000);
+  }catch(err){tab?.close();message(explain(err))}finally{buttons.forEach(el=>el.disabled=false);b.textContent=label}
+ });
+ update();new MutationObserver(changes=>{if(changes.some(c=>[...c.addedNodes].some(n=>n.id==='results'||n.tagName==='MAIN')))update()}).observe(document.body,{childList:true,subtree:true});
 })();
