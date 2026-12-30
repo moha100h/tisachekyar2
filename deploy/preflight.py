@@ -32,7 +32,7 @@ def smoke():
         assert core.pdf(core.rows(uid,{})).startswith(b'%PDF')
         assert app.app.test_client().get('/login',base_url=os.environ['BASE_URL']).status_code==200
         client=app.app.test_client()
-        for path in ('/', '/blog','/guide','/studio','/demo','/sitemap.xml','/robots.txt'):
+        for path in ('/', '/blog','/guide','/studio','/demo','/sitemap.xml','/robots.txt','/llms.txt','/tools','/tools/ras','/learn/accounting','/blog/weighted-date'):
             assert client.get(path,base_url=os.environ['BASE_URL']).status_code==200,path
         demo=client.get('/demo',base_url=os.environ['BASE_URL'])
         assert b'trialbar' in demo.data and b'/demo/check/new' in demo.data

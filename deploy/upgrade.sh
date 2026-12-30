@@ -25,7 +25,7 @@ fi
 units=(tisa tisa@alerts tisa@backup)
 if systemctl is-active --quiet tisa@bot; then units+=(tisa@bot); elif systemctl is-enabled --quiet tisa@bot; then fail 'Enabled bot is not running. Check it first.'; fi
 for unit in nginx "${units[@]}"; do systemctl is-active --quiet "$unit" || fail "Service not running: $unit"; done
-if [[ -f $appdir/.release ]] && [[ $(cat "$appdir/.release") == "$hash" ]]; then echo 'Already up to date: 3.1.5'; exit 0; fi
+if [[ -f $appdir/.release ]] && [[ $(cat "$appdir/.release") == "$hash" ]]; then echo 'Already up to date: 3.2.0'; exit 0; fi
 umask 077
 install -d -m 700 "$vault"
 stamp=$(date -u +%Y%m%dT%H%M%SZ)-$$
@@ -64,7 +64,7 @@ if (( deps )); then
  "$next/venv/bin/python" -m pip check
  umask 077
 fi
-cp -a app.py core.py worker.py restore_cli.py studio.py showcase.py content.py templates static requirements.txt deploy/preflight.py "$next/"
+cp -a app.py core.py worker.py restore_cli.py studio.py showcase.py content.py academy.py growth.py templates static requirements.txt deploy/preflight.py "$next/"
 printf '%s\n' "$hash" >"$next/.release"
 (cd "$next" && runuser -u tisa -- env BASE_URL="$url" PYTHONDONTWRITEBYTECODE=1 "$next/venv/bin/python" preflight.py --offline)
 printf '[2/4] Offline snapshot: %s\n' "$snap"
@@ -86,12 +86,16 @@ for attempt in {1..15}; do
  sleep 1
 done
 (( ok )) || fail 'Login check failed.'
-for f in app.js style.css; do
+for path in tools/ras sitemap.xml llms.txt; do
+ curl -q "${tls[@]}" -fsS --noproxy '*' --max-time 12 --resolve "$host:443:127.0.0.1" "$url/$path" >response
+ grep -q 'tools/ras' response || fail "Missing growth route: $path"
+done
+for f in app.js style.css tools.js public.css; do
  curl -q "${tls[@]}" -fsS --noproxy '*' --max-time 10 --resolve "$host:443:127.0.0.1" "$url/static/$f" >response
  cmp -s response "static/$f" || fail "Unexpected content: $f"
 done
 for unit in nginx "${units[@]}"; do systemctl is-active --quiet "$unit" || fail "Service check failed: $unit"; done
 committed=1
 rm -rf -- "$old"
-echo "TISA CHECKYAR 3.1.5 OK: $url"
+echo "TISA CHECKYAR 3.2.0 OK: $url"
 echo "Private offline backup: $snap/full.tar"

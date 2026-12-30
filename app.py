@@ -239,7 +239,7 @@ def before():
     # Preserve routing errors, especially invalid Host, instead of redirecting to the same login URL.
     if request.routing_exception is not None:
         return None
-    if request.endpoint in {'public311','entry311','media311','social311','bot311','robots311','map311','pulse311','studio311'}:
+    if request.endpoint in {'public311','entry311','media311','social311','bot311','robots311','map311','key320','guide320','pulse311','studio311'}:
         g.u=None
         return
     if request.endpoint=='index' and session.pop('signedout',False):return redirect('/login')
@@ -321,17 +321,20 @@ def headers(r):
                 r.set_data(render_template('missing.html',code=code,title=title,advice=advice,demo=showcase.active(),admin=request.path.startswith('/studio')));r.mimetype='text/html'
         r.headers['X-Robots-Tag']='noindex, nofollow, noarchive'
     if not getattr(g,'pub',False) or r.status_code!=200:
-        if request.endpoint not in ('static','media311','social311','robots311','map311'):r.headers['X-Robots-Tag']='noindex, nofollow, noarchive'
+        if request.endpoint not in ('static','media311','social311','robots311','map311','key320','guide320'):r.headers['X-Robots-Tag']='noindex, nofollow, noarchive'
     if getattr(g,'pub',False) and r.status_code==200:
         r.vary.add('Cookie')
         r.vary.add('Accept-Encoding')
         if request.endpoint!='index' and not request.cookies:r.headers['Cache-Control']='public, max-age=0, must-revalidate'
-        if request.method=='GET' and request.accept_encodings['gzip'] and len(r.get_data())>1500:
+        if request.method=='GET' and request.accept_encodings['br'] and len(r.get_data())>1500:
+            import brotli
+            r.set_data(compress320(r.get_data()));r.headers['Content-Encoding']='br'
+        elif request.method=='GET' and request.accept_encodings['gzip'] and len(r.get_data())>1500:
             import gzip
             r.set_data(gzip.compress(r.get_data(),compresslevel=4,mtime=0));r.headers['Content-Encoding']='gzip'
         r.add_etag();r.make_conditional(request)
     if request.endpoint in ('social311','media311') and r.status_code==200:r.headers['Cache-Control']='public, max-age=86400'
-    if request.endpoint=='static' and r.status_code in (200,304) and request.args.get('v') in ('313','314','315') and request.path.endswith(('.js','.css')):
+    if request.endpoint=='static' and r.status_code in (200,304) and request.args.get('v') in ('313','314','315','320') and request.path.endswith(('.js','.css')):
         r.headers['Cache-Control']='public, max-age=31536000, immutable'
     if request.endpoint=='static' and r.status_code in (200,304) and request.path.endswith(('.woff2','.webp')):r.headers['Cache-Control']='public,max-age=604800'
     return r
@@ -1216,5 +1219,7 @@ def renew(cid):
     extend_due(uid,cid,request.form)
     audit(uid,'تمدید سررسید',cid);return dict(id=cid,msg='موعد جدید ثبت شد.')
 
-import studio
+import studio,functools,brotli
+@functools.lru_cache(80)
+def compress320(body):return brotli.compress(body,quality=4)
 landing311=studio.bind(app,bot_name,rate)
