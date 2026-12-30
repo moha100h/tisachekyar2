@@ -276,6 +276,7 @@ def draft(uid,chat,state,m,action,cb):
 def exchange_menu(uid,chat,action):
     op,arg=action.split(':',1)
     if op=='receipt':
+        if quota('bill:'+uid,12,60):return tell(chat,'کمی بعد دوباره درخواست فاکتور بدهید.')
         with db(uid) as c:x=one(c,'select * from exchanges where id=?',arg)
         if not x:return tell(chat,'رسید پیدا نشد.')
         r=json.loads(x['original']);data=pdf(json.loads(x['children']),uid,dict(num=r['num'],person=r['person'],ts=x['ts'],amount=r['amount'],due=r['due'],reason=x['reason']))
@@ -388,6 +389,18 @@ def manage(uid,chat,m,action,mode):
     return tell(chat,state['summary']+'\n'+state['status']+' '+desc+'\n'+hint,pad(*keys,hint=hint,wizard=True))
 
 
+from collections import OrderedDict
+_chat_windows=OrderedDict()
+
+def allow_message(chat):
+    # The long-poll loop processes messages serially. Bound memory even for unpaired chats.
+    now_s=time.monotonic()
+    end,count=_chat_windows.pop(chat,(now_s+30,0))
+    if now_s>=end:end,count=now_s+30,0
+    _chat_windows[chat]=(end,count+1)
+    if len(_chat_windows)>4096:_chat_windows.popitem(last=False)
+    return count<90
+
 def handle(update):
     legacy=update.get('callback_query')
     if legacy:
@@ -395,6 +408,7 @@ def handle(update):
     m=update.get('message',{})
     ch=m.get('chat',{});chat=ch.get('id')
     if not chat or ch.get('type')!='private' or chat!=m.get('from',{}).get('id'):return
+    if not allow_message(chat):return
     t=m.get('text','').strip()
     with db() as c:
         if t.startswith('/start '):
@@ -491,6 +505,7 @@ def dispatch(u,chat,m,t):
         if op=='number' and user(uid)['chat']==chat:
             return tell(chat,r['sayad'] or 'شناسه موجود نیست.',None)
         if op == "pdf":
+            if quota('bill:'+uid,12,60):return tell(chat,'کمی بعد دوباره درخواست فاکتور بدهید.')
             data=pdf([r],uid)
             if user(uid)["chat"]==chat: return document(chat,"Tisa.pdf",data)
             return
@@ -550,6 +565,7 @@ def dispatch(u,chat,m,t):
         f={'sayad' if mode=='جستجوی صیادی' else 'q':t}
     if t=='گزارش': return report(uid,chat)
     if t=='فاکتور PDF':
+        if quota('bill:'+uid,12,60):return tell(chat,'کمی بعد دوباره درخواست فاکتور بدهید.')
         rs=rows(uid,{})
         if not rs: return tell(chat,'هنوز چکی ثبت نشده است.')
         data=pdf(rs,uid)
@@ -596,6 +612,7 @@ def vault(uid,chat,action):
     stale='این انتخاب منقضی شده است. دوباره «پشتیبان‌گیری» را بزنید.'
     try:
         if action=='new':
+            if quota('make:'+uid,4,60):return tell(chat,'کمی بعد دوباره برای بکاپ تلاش کنید.')
             return ship(uid,chat,backup(uid,notify=False))
         if action=='list' or action in ('list:1','list:2','list:3'):
             paths=archives(uid)[:12]
