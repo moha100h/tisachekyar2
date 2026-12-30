@@ -1,0 +1,5 @@
+/ 10.0 ms CPU 25031 bytes
+/?page=ledger 14.0 ms CPU 83788 bytes
+/?q=9498 11.5 ms CPU 16334 bytes
+/?page=projects 14.5 ms CPU 11757 bytes
+/?page=people 17.5 ms CPU 47615 bytes

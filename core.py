@@ -74,10 +74,13 @@ def date(s):
         raise ValueError("تاریخ شمسی معتبر وارد کنید؛ مانند ۱۴۰۵/۰۲/۱۹")
 
 
+from functools import lru_cache
+@lru_cache(maxsize=2048)
+def day_number(s):
+    return jd.date(*map(int,s.split('/'))).togregorian().toordinal()
+
 def days(s):
-    return (
-        jd.date(*map(int, s.split("/"))) - jd.date(*map(int, today().split("/")))
-    ).days
+    return day_number(s)-now().date().toordinal()
 
 
 statuses = ["در جریان", "وصول‌شده", "برگشتی", "باطل‌شده", "واگذارشده"]
@@ -103,7 +106,7 @@ def db(uid=None):
     c.create_function("norm", 1, norm)
     try:
         version = c.execute("pragma user_version").fetchone()[0]
-        if version == 26:
+        if version in (26,27):
             pass
         elif version == (25 if uid is None else 23):
             pass
@@ -140,7 +143,7 @@ def db(uid=None):
                     update lookup set value={text('new.')} where cid=new.id; end;
                 insert or ignore into lookup select id,{text('')} from checks;
                 pragma user_version=23; commit;""")
-        if version != 26:
+        if version not in (26,27):
             if uid is None:
                 c.executescript("""begin immediate;
                 create table if not exists sessions(sid text primary key,uid text,dev text,seen int,ver int);
@@ -167,6 +170,7 @@ def db(uid=None):
                 create table if not exists batches(k text primary key);
                 pragma user_version=26; commit;""")
         if uid and not c.execute("select 1 from sqlite_master where name='exchanges'").fetchone():
+            version=26
             c.executescript("""begin immediate;
             create table if not exists exchanges(id text primary key,ts text,reason text,original text,children text);
             create unique index if not exists prior_say on exchanges(json_extract(original,'$.sayad')) where json_extract(original,'$.sayad')!='';
@@ -174,6 +178,20 @@ def db(uid=None):
             create table if not exists follow(cid text primary key references checks(id) on delete cascade,due text,at integer,n integer,muted integer);
             create trigger if not exists reset_follow after update of due,status on checks when new.due!=old.due or new.status!=old.status begin delete from follow where cid=old.id;end;
             commit;""")
+        if version!=27:
+            indexes = ("""
+            create index if not exists checks_summary on checks(kind,status,amount);
+            create index if not exists due_reverse on checks(due desc);
+            create index if not exists next_reverse on checks(status,due desc);
+            create index if not exists file_image on files(hash);
+            create index if not exists issued_order on checks(issued);
+            create index if not exists follow_schedule on follow(at) where at>0 and not muted;
+            """ if uid else """
+            create index if not exists limit_expiry on limits(until);
+            create index if not exists session_expiry on sessions(seen);
+            create index if not exists code_expiry on codes(expires);
+            """)
+            c.executescript('begin immediate;'+indexes+'pragma user_version=27; commit;')
         with c:
             yield c
     finally:
@@ -264,6 +282,8 @@ def save(uid, f, cid=None, image=None, extra=(), drop=(), conn=None, warnings=No
                 raise ValueError("شناسه فرم معتبر نیست.")
             prior = one(c, "select cid from submissions where key=?", key)
             if prior:
+                if not one(c,'select 1 from checks where id=?',prior[0]):
+                    raise ValueError('فرم قبلاً ثبت شده و چک دیگر فعال نیست. فهرست را تازه کنید.')
                 return prior[0]
         old = one(c, "select * from checks where id=?", cid)
         if cid and (not old or old["rev"] != f.get("rev")):
@@ -338,6 +358,38 @@ def get(uid, cid):
         return one(c, "select * from checks where id=?", cid)
 
 
+def totals_query(c, sql, args=()):
+    # SQLite SUM is exact for integers; on overflow redo with Python integers.
+    try:
+        return c.execute(sql.replace('exact_sum(', 'sum('),args).fetchall()
+    except sqlite3.OperationalError as error:
+        if 'integer overflow' not in str(error):raise
+        return c.execute(sql,args).fetchall()
+
+
+def directory(uid,key):
+    if key not in ('person','project'):raise ValueError('گروه نامعتبر')
+    phone = "substr(max(case when phone!='' then printf('%020d',rowid)||phone end),21)" if key=='person' else "''"
+    with db(uid) as c:
+        rows_=totals_query(c,f"""select {key},count(*),{phone},
+          exact_sum(case when kind=? then amount else 0 end),
+          exact_sum(case when kind=? then amount else 0 end)
+          from checks where {key}!='' group by {key} order by max(rowid) desc""",kinds)
+    return {name:dict(count=n,phone=tel or '',incoming=int(a),outgoing=int(b)) for name,n,tel,a,b in rows_}
+
+
+def quota(key,n,period):
+    # Single-writer transaction shared across Gunicorn workers and the bot.
+    k=sign(('quota:'+key).encode());t=int(time.time())
+    with db() as c:
+        c.execute('begin immediate')
+        c.execute('delete from limits where until<=?',(t,))
+        v=one(c,'select n,until from limits where k=?',k)
+        if v and v[0]>=n:return max(1,v[1]-t)
+        c.execute('insert into limits values(?,1,?) on conflict(k) do update set n=n+1',(k,t+period))
+    return 0
+
+
 def rows(uid, f, page=None, size=40):
     q = "select * from checks where 1"
     if f.get("star"): q+=" and id in (select cid from stars)"
@@ -346,9 +398,10 @@ def rows(uid, f, page=None, size=40):
         if f.get(k):
             q += " and " + k + "=?"
             p.append(norm(f[k]) if k in ["sayad", "num"] else f[k].strip())
-    if norm(f.get("q", "")):
+    term=norm(f.get('q',''))
+    if term and page is None:
         q += ' and id in (select cid from lookup where instr(value,?)>0)'
-        p.append(norm(f['q']))
+        p.append(term)
     if f.get("start") and f.get("end") and date(f["start"]) > date(f["end"]):
         raise ValueError("ابتدای بازه نباید بعد از انتهای آن باشد.")
     for k, op in [("start", ">="), ("end", "<=")]:
@@ -374,7 +427,11 @@ def rows(uid, f, page=None, size=40):
         }.get(f.get("sort"), "due")
         if page is not None:
             c.execute('begin')
-            sums = c.execute(q.replace('select *', 'select kind,count(*),exact_sum(amount)')+' group by kind',p).fetchall()
+            if term:
+                # Reuse hits for the exact totals and the page, in one read snapshot.
+                c.execute('create temp table hits as select cid from lookup where instr(value,?)>0',(term,))
+                q+=' and id in (select cid from hits)'
+            sums = totals_query(c,q.replace('select *', 'select kind,count(*),exact_sum(amount)')+' group by kind',p)
             count = sum(x[1] for x in sums)
             totals = {x[0]:int(x[2]) for x in sums}
             pages = max(1,(count+size-1)//size)
@@ -465,7 +522,7 @@ def build_zip(uid):
         ):
             c.execute("begin")
             data = {"owner": uid, "v": 1}
-            for table in ["checks", "sent", "files", "trash", "stars", "filters", "exchanges", "options30", "follow"]:
+            for table in ["checks", "sent", "files", "trash", "stars", "filters", "exchanges", "options30", "follow", "submissions", "batches"]:
                 data[table] = [
                     dict(x)
                     for x in c.execute("select * from " + table + " order by rowid")
@@ -537,13 +594,14 @@ def restore(uid, file, protect=False, chat=None):
                 if chat is not None and user(uid)['chat'] != chat:
                     raise ValueError()
                 c.execute("delete from submissions")
+                c.execute("delete from batches")
                 c.execute("delete from checks")
                 for t in ("files","trash","stars","filters","exchanges","options30","follow"): c.execute("delete from "+t)
                 c.execute("delete from pics")
                 for h in pics:
                     b = z.read(h)
                     c.execute("insert into pics values(?,?,?)", (h, b, photo(b)))
-                for table in ["checks", "sent", "files", "trash", "stars", "filters", "exchanges", "options30", "follow"]:
+                for table in ["checks", "sent", "files", "trash", "stars", "filters", "exchanges", "options30", "follow", "submissions", "batches"]:
                     for x in data.get(table,[]):
                         if table == "checks":
                             x["rev"] = ident()

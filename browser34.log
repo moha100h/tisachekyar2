@@ -1,0 +1,23 @@
+[2026-12-30 05:16:15 +0000] [5540] [INFO] Starting gunicorn 27.0.1
+[2026-12-30 05:16:15 +0000] [5540] [INFO] Listening at: http://127.0.0.1:8724 (5540)
+[2026-12-30 05:16:15 +0000] [5540] [INFO] Using worker: sync
+[2026-12-30 05:16:15 +0000] [5541] [INFO] Booting worker with pid: 5541
+[2026-12-30 05:16:15 +0000] [5542] [INFO] Booting worker with pid: 5542
+[2026-12-30 05:16:15 +0000] [5540] [INFO] Control socket listening at /workspace/.gunicorn/gunicorn.ctl
+1280 PASS tour persistence, manual replay, skip and navigation
+1280 PASS add, validation, outside click, view, zoom, image download, status history, edit
+1280 PASS recovery after filter error and rapid typing
+1280 PASS print window
+1280 PASS six stats links, search, filters, sort, cancel, people, projects, report PDF
+1280 PASS settings, backup, delete, restore
+390 PASS tour persistence, manual replay, skip and navigation
+390 PASS add, validation, outside click, view, zoom, image download, status history, edit
+390 PASS recovery after filter error and rapid typing
+390 PASS print window
+390 PASS six stats links, search, filters, sort, cancel, people, projects, report PDF
+390 PASS settings, backup, delete, restore
+PASS password, login, logout, no JS exceptions
+[2026-12-30 05:17:04 +0000] [5540] [INFO] Handling signal: term
+[2026-12-30 05:17:04 +0000] [5541] [INFO] Worker exiting (pid: 5541)
+[2026-12-30 05:17:04 +0000] [5542] [INFO] Worker exiting (pid: 5542)
+[2026-12-30 05:17:04 +0000] [5540] [INFO] Shutting down: Master

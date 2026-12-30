@@ -27,6 +27,7 @@ app.config.update(
     SESSION_COOKIE_SAMESITE="Lax",
     SESSION_COOKIE_SECURE=base.startswith("https:"),
     PERMANENT_SESSION_LIFETIME=43200,
+    SESSION_REFRESH_EACH_REQUEST=True,
     MAX_CONTENT_LENGTH=512 * 1024**2,
 )
 if base:
@@ -114,18 +115,24 @@ def second():
 
 
 def check_session():
-    uid=g.u['id'];sid=session.get('sid');ts=int(time.time())
+    uid=session['uid'];sid=session.get('sid');ts=int(time.time())
     with db() as c:
-        x=one(c,'select * from sessions where uid=? and sid=? and ver=?',uid,sid,g.u['ver'])
-        if not x or ts-x['seen']>=prefs(uid)['idle']*60:
-            c.execute('delete from sessions where sid=?',(sid,));session.clear();return False
-        if request.path!='/alive' and ts>x['seen']:c.execute('update sessions set seen=? where sid=?',(ts,sid))
-    return True
+        u=one(c,"""select users.*,sessions.seen as last_seen,coalesce(prefs.idle,15) as idle_minutes
+            from users join sessions on sessions.uid=users.id and sessions.ver=users.ver
+            left join prefs on prefs.uid=users.id
+            where users.id=? and sessions.sid=? and users.ver=?""",uid,sid,session.get('v'))
+        if not u:return False
+        if ts-u['last_seen']>=u['idle_minutes']*60:
+            c.execute('delete from sessions where sid=? and uid=? and seen=?',(sid,uid,u['last_seen']))
+            return False
+        if ts>u['last_seen']:
+            c.execute('update sessions set seen=? where sid=? and uid=? and seen<?',(ts,sid,uid,ts))
+        g.u=u
+        return True
 
 
 @app.post('/alive')
 def alive():
-    with db() as c:c.execute('update sessions set seen=? where sid=?',(int(time.time()),session['sid']))
     return {'ok':True}
 
 
@@ -229,19 +236,31 @@ def before():
     if request.endpoint in ("static","sw"):
         return
     session.setdefault("csrf", token())
-    g.u = user(session["uid"]) if "uid" in session else None
-    if g.u and (session.get("v") != g.u["ver"] or not check_session()):
+    g.u=None
+    if 'uid' in session and not check_session():
         session.clear()
         return redirect("/login")
+    if not g.u and request.endpoint not in ["auth", "oauth", "callback","credential","second"]:
+        return redirect("/login")
     if request.method == "POST":
-        if request.path != "/restore":
+        if request.endpoint in ('auth','second','credential'):
+            request.max_content_length=128*1024
+        elif request.path != "/restore":
             request.max_content_length = 74 * 1024**2 if request.endpoint in ("edit","swap") else 13 * 1024**2
         if not hmac.compare_digest(
             session["csrf"].encode(), request.form.get("csrf", "").encode()
         ):
             abort(400)
-    if not g.u and request.endpoint not in ["auth", "oauth", "callback","credential","second"]:
-        return redirect("/login")
+    if g.u:
+        uid=g.u['id']
+        if request.endpoint=='change':rate('password:'+uid,8,600)
+        if request.endpoint=='exchanges' and 'pdf' in request.args:
+            rate('bill:'+uid,12,60)
+        if request.endpoint in ('bill','excel','make','recover'):
+            cap={'bill':12,'excel':10,'make':4,'recover':3}[request.endpoint]
+            rate(request.endpoint+':'+uid,cap,60)
+        if request.endpoint=='index' and request.args.get('q'):
+            rate('search:'+uid,120,60)
 
 
 @app.after_request
@@ -249,11 +268,16 @@ def headers(r):
     r.headers.update(
         {
             "Cache-Control": "private, no-store",
+            "X-Frame-Options":"DENY",
+            "Permissions-Policy":"geolocation=(), microphone=(), camera=(self), payment=(), usb=()",
+            "Cross-Origin-Resource-Policy":"same-origin",
             "X-Content-Type-Options": "nosniff",
             "Referrer-Policy": "no-referrer",
             "Content-Security-Policy": "default-src 'self'; img-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; object-src 'none'",
         }
     )
+    if base.startswith('https://') and not re.fullmatch(r'[0-9.:]+',urlsplit(base).hostname or ''):
+        r.headers['Strict-Transport-Security']='max-age=2592000'
     if request.endpoint == 'static' and r.status_code in (200,304):
         r.headers['Cache-Control'] = 'public, max-age=604800' if request.path.endswith('.ttf') else 'public, max-age=0, must-revalidate'
     if r.mimetype == "application/pdf":
@@ -280,17 +304,14 @@ def large(e):
     return "حجم فایل بیش از حد مجاز است.", 413
 
 
-def rate(key, n, period):
-    t = int(time.time())
-    with db() as c:
-        c.execute("delete from limits where until<=?", (t,))
-        c.execute(
-            "insert into limits values(?,1,?) on conflict(k) do update set n=n+1",
-            (key, t + period),
-        )
-        v = one(c, "select n from limits where k=?", key)[0]
-    if v > n:
-        raise ValueError("درخواست زیاد است؛ کمی بعد دوباره تلاش کنید.")
+def rate(key,n,period):
+    wait=quota(key,n,period)
+    if wait:
+        message=f'درخواست زیاد است؛ {fa(wait)} ثانیه دیگر دوباره تلاش کنید.'
+        body=jsonify(error=message) if ajax() else app.response_class(message,mimetype='text/plain')
+        body.status_code=429
+        body.headers['Retry-After']=str(wait)
+        abort(body)
 
 
 def sendmail(email, code, mode="signup"):
@@ -363,7 +384,11 @@ def auth(mode):
     rate("ip" + request.headers.get("X-Real-IP", request.remote_addr or ""), 40, 600)
     if mode == "verify":
         email, purpose = session["pending"]
-        pw = password(f)
+        # Compute the password hash outside the write transaction, only for a matching code.
+        submitted=sign((email+purpose+norm(f.get('code',''))).encode())
+        with db() as c:
+            x=one(c,'select token from codes where email=? and purpose=? and expires>? and tries<5',email,purpose,time.time())
+        pw=password(f) if x and hmac.compare_digest(x[0],submitted) else None
         valid = False
         with db() as c:
             c.execute("begin immediate")
@@ -371,10 +396,7 @@ def auth(mode):
                 c, "select * from codes where email=? and purpose=?", email, purpose
             )
             if x and x["expires"] > time.time() and x["tries"] < 5:
-                if hmac.compare_digest(
-                    x["token"],
-                    sign((email + purpose + norm(f.get("code", ""))).encode()),
-                ):
+                if pw and hmac.compare_digest(x["token"],submitted):
                     if purpose == "signup":
                         new_id = ident()
                         c.execute(
@@ -416,10 +438,13 @@ def auth(mode):
     if mode == 'signup' and u:
         return existing_account()
     rate("otp" + email, 4, 900)
+    rate('mail-ip:'+request.headers.get('X-Real-IP',request.remote_addr or ''),12,900)
+    rate('mail-gap:'+mode+':'+email,1,45)
     session["pending"] = [email, mode]
     if bool(u) == (mode == "forgot"):
         code = f"{secrets.randbelow(1000000):06d}"
         with db() as c:
+            c.execute("delete from codes where expires<=?",(int(time.time()),))
             c.execute(
                 "insert or replace into codes values(?,?,?,?,0)",
                 (
@@ -540,7 +565,7 @@ def index():
         with db(uid) as c:
             c.execute("begin")
             start,end = today(),jal(now()+jd.timedelta(days=7))
-            stats = c.execute("select kind,status,count(*),exact_sum(amount) from checks group by kind,status").fetchall()
+            stats = totals_query(c,"select kind,status,count(*),exact_sum(amount) from checks group by kind,status")
             late = one(c,"select count(*) from checks where status=? and due<?",statuses[0],start)[0]
             soon = one(c,"select count(*) from checks where status=? and due between ? and ?",statuses[0],start,end)[0]
             recent = c.execute(
@@ -548,7 +573,7 @@ def index():
             ).fetchall()
             near = c.execute(
                 "select id,person,due,amount from checks where status=? and due between ? and ? order by due,rowid desc limit 6",
-                (statuses[0], today(), jal(now() + jd.timedelta(days=7))),
+                (statuses[0], start,end),
             ).fetchall()
         return render_template(
             "index.html",
@@ -561,19 +586,7 @@ def index():
         )
     if page in ["people", "projects"]:
         key = "person" if page == "people" else "project"
-        groups = {}
-        with db(uid) as c:
-            entries = c.execute('select person,project,phone,kind,amount from checks order by rowid desc').fetchall()
-        for x in entries:
-            if not x[key]:
-                continue
-            a = groups.setdefault(
-                x[key], dict(phone="", count=0, incoming=0, outgoing=0)
-            )
-            a["count"] += 1
-            if key == "person" and not a["phone"]:
-                a["phone"] = x["phone"]
-            a["incoming" if x["kind"] == kinds[0] else "outgoing"] += x["amount"]
+        groups = directory(uid,key)
         return render_template("directory.html", page=page, groups=groups, key=key)
     if page not in ("ledger", "reports"):
         abort(404)
@@ -797,10 +810,11 @@ def change():
         raise ValueError("رمز فعلی صحیح نیست.")
     pw = password(request.form)
     with db() as c:
-        c.execute(
+        result=c.execute(
             "update users set pw=?,ver=ver+1,pair=null where id=? and ver=?",
             (pw, g.u["id"], g.u["ver"]),
         )
+        if not result.rowcount:abort(409)
         c.execute("delete from codes where email=?", (g.u["email"],))
     audit(g.u['id'],'تغییر رمز')
     session.clear()
@@ -874,7 +888,7 @@ def starred(cid):
 
 @app.context_processor
 def security_context():
-    return dict(attached=attached,starred=starred,saved_filters=saved_filters,idle=prefs(g.u['id'])['idle'] if getattr(g,'u',None) else 0)
+    return dict(attached=attached,starred=starred,saved_filters=saved_filters,idle=g.u['idle_minutes'] if getattr(g,'u',None) else 0)
 
 
 @app.route('/bin',methods=['GET','POST'])

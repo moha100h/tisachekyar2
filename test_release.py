@@ -3,6 +3,7 @@ import json,unittest,time
 
 class Release(unittest.TestCase):
     def setUp(self):
+        w._chat_windows.clear()  # Each test is a separate virtual bot process.
         self.uid=c.ident()
         self.email=self.uid+'@example.org'
         with c.db() as db:

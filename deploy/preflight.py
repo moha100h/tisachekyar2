@@ -35,7 +35,7 @@ def smoke():
             app.app.jinja_env.get_template(name+'.html')
         routes={r.rule for r in app.app.url_map.iter_rules()}
         assert {'/exchanges','/check/<cid>/renew','/check/<cid>/swap'}<=routes
-        assert 'v=303' in (core.root/'templates/base.html').read_text()
+        assert 'v=304' in (core.root/'templates/base.html').read_text()
         print('SQLite, WebP, restore, PDF, exchange routes and login OK')
 
 if __name__=='__main__':
