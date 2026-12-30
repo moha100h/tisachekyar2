@@ -203,7 +203,7 @@ async function refresh(url = location.href, partial = false) {
     if (id !== serial || !area.isConnected) return false;
     const updated = $(selector, doc);
     if (!updated) throw Error("داده‌ها دریافت نشدند.");
-    area.replaceWith(updated);
+    area.replaceWith(updated);if(partial)document.dispatchEvent(new Event('tisa:results'));
     if (partial) history.replaceState(null, "", url);
     return true;
   } catch (e) {
@@ -563,7 +563,7 @@ initParts30();
   const fragment=document.createDocumentFragment();for(let i=0;i<offset;i++)fragment.append(document.createElement('span'));
   for(let d=1;d<=limit(y,m);d++){
     const b=document.createElement('button'),value=`${y}/${pad(m)}/${pad(d)}`;
-    b.textContent=fa(d);b.dataset.day=value;b.setAttribute('aria-label',fa(`${week[(offset+d-1)%7]} ${d} ${months[m-1]} ${y}`));
+    b.textContent=fa(d);b.dataset.day=value;b.disabled=el.name==='changed'&&value>today;b.setAttribute('aria-label',fa(`${week[(offset+d-1)%7]} ${d} ${months[m-1]} ${y}`));
     if(value===today)b.setAttribute('aria-current','date');b.setAttribute('aria-pressed',String(value===selected));b.onclick=()=>choose(value);fragment.append(b);
   }grid.replaceChildren(fragment);
  }
@@ -579,7 +579,10 @@ initParts30();
   selected=a>=1200&&a<=1600&&b>=1&&b<=12&&d>=1&&d<=limit(a,b)?`${a}/${pad(b)}/${pad(d)}`:'';
   [y,m]=(selected||today).split('/').map(Number);
   $('.jhead strong',picker).textContent=el.closest('label')?.firstChild?.textContent.trim()||'انتخاب تاریخ';
-  for(const btn of $$('[data-plus]',picker))btn.hidden=el.name==='changed';time.parentElement.hidden=el.name!=='custom';time.value=hour||'09:00';clear.hidden=el.required;draw();picker.showModal();
+  for(const btn of $$('[data-plus]',picker)){
+    const n=+btn.dataset.plus,past=el.name==='changed';
+    btn.textContent=n===1?(past?'دیروز':'فردا'):fa(n)+(past?' روز قبل':' روز بعد');
+  }time.parentElement.hidden=el.name!=='custom';time.value=hour||'09:00';clear.hidden=el.required;draw();picker.showModal();
  }
  function shift35(value,offset){
    let [a,b,d]=value.split('/').map(Number);d+=offset;
@@ -587,8 +590,8 @@ initParts30();
    while(d<1){if(--b===0){b=12;a--}d+=limit(a,b)}
    return a>=1200&&a<=1600?`${a}/${pad(b)}/${pad(d)}`:'';
  }
- for(const b of $$('[data-plus]',picker))b.onclick=()=>choose(shift35(today,+b.dataset.plus));
- grid.onkeydown=e=>{const step={ArrowLeft:1,ArrowRight:-1,ArrowUp:-7,ArrowDown:7}[e.key];if(!step||!e.target.dataset.day)return;e.preventDefault();const target=shift35(e.target.dataset.day,step);if(!target)return;[y,m]=target.split('/').map(Number);draw();$(`[data-day="${target}"]`,grid).focus()};
+ for(const b of $$('[data-plus]',picker))b.onclick=()=>choose(shift35(today,(el.name==='changed'?-1:1)*Number(b.dataset.plus)));
+ grid.onkeydown=e=>{const step={ArrowLeft:1,ArrowRight:-1,ArrowUp:-7,ArrowDown:7}[e.key];if(!step||!e.target.dataset.day)return;e.preventDefault();const target=shift35(e.target.dataset.day,step);if(!target||(el.name==='changed'&&target>today))return;[y,m]=target.split('/').map(Number);draw();$(`[data-day="${target}"]`,grid).focus()};
  let sx,sy;grid.ontouchstart=e=>{sx=e.touches[0].clientX;sy=e.touches[0].clientY};grid.ontouchend=e=>{const dx=e.changedTouches[0].clientX-sx;if(Math.abs(dx)>65&&Math.abs(e.changedTouches[0].clientY-sy)<35){e.preventDefault();(dx>0?next:prev).click()}};
  prev.onclick=()=>{if(--m<1){m=12;y--}draw()};next.onclick=()=>{if(++m>12){m=1;y++}draw()};
  year.onchange=()=>{y=+year.value;draw()};month.onchange=()=>{m=+month.value;draw()};
@@ -634,7 +637,7 @@ initParts30();
   if(b.dataset.out==='reset'){chosen.clear();update();return}
   if(!chosen.size||b.disabled)return;
   const download=b.dataset.out==='pdf',tab=download?null:window.open('about:blank','_blank');if(tab){tab.opener=null;tab.document.body.textContent='در حال آماده‌سازی فاکتور…'}
-  const data=new URLSearchParams({csrf:document.body.dataset.token});for(const pair of chosen.values())data.append('selected',pair);
+  const data=new URLSearchParams({csrf:document.body.dataset.token});data.set('changes',$('.sel35 [data-mode36]').value);for(const pair of chosen.values())data.append('selected',pair);
   const buttons=$$('.sel35 button');buttons.forEach(el=>el.disabled=true);const label=b.textContent;b.textContent='در حال ساخت…';
   try{
    const res=await checked('/invoice/pdf',{method:'POST',body:data});if(!res.headers.get('content-type')?.includes('application/pdf'))throw Error('دریافت فاکتور انجام نشد.');
@@ -642,4 +645,15 @@ initParts30();
   }catch(err){tab?.close();message(explain(err))}finally{buttons.forEach(el=>el.disabled=false);b.textContent=label}
  });
  update();new MutationObserver(changes=>{if(changes.some(c=>[...c.addedNodes].some(n=>n.id==='results'||n.tagName==='MAIN')))update()}).observe(document.body,{childList:true,subtree:true});
+})();
+;(()=>{
+ function sync(scope){
+  const mode=scope.querySelector('[data-mode36]');if(!mode)return;
+  for(const a of scope.querySelectorAll('a[href^="/invoice/pdf"]')){
+   const url=new URL(a.href);if(mode.value)url.searchParams.set('changes',mode.value);else url.searchParams.delete('changes');
+   if(a.href!==url.href)a.setAttribute("href",url.pathname+url.search);
+  }
+ }
+ document.addEventListener('change',e=>{if(e.target.matches('[data-mode36]'))sync(e.target.closest('article.sheet')||document.querySelector('main')||document)});
+ document.addEventListener('tisa:results',()=>sync(document.querySelector('main')));
 })();

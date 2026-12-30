@@ -462,19 +462,49 @@ helpers = dict(
 )
 
 
-def pdf(rs,uid=None,receipt=None):
+def change_trails(uid,records):
+    # Only walk ancestry of the current account's selected rows, never sibling checks.
+    parents={}
+    with db(uid) as conn:
+        for ex in conn.execute('select * from exchanges'):
+            for child in json.loads(ex['children']):
+                parents[child['id']]=(ex,child)
+    groups=[]
+    for index,row in enumerate(records,1):
+        chain=[];seen=set();current=row
+        while True:
+            cid=current['id']
+            if cid in seen:raise ValueError('ارتباط چک‌های تعویضی معتبر نیست.')
+            seen.add(cid);block=[]
+            for h in json.loads(current['history']):
+                if len(h)<4:continue
+                found=re.fullmatch(r'تغییر موعد از (\d{4}/\d{2}/\d{2}) به (\d{4}/\d{2}/\d{2}) • (تمدید • )?(.*)',h[3] or '',re.S)
+                if found:
+                    before,after,renew,reason=found.groups()
+                    block.append(dict(title='تمدید سررسید' if renew else 'اصلاح موعد',at=h[4] if len(h)>4 else h[0],source=current['num'],before=before,after=after,reason=reason))
+            chain.append(block)
+            if cid not in parents:break
+            ex,child=parents[cid];current=json.loads(ex['original'])
+            chain.append([dict(title='تعویض چک',at=ex['ts'],source=current['num'],target=child['num'],before=current['due'],after=child['due'],reason=ex['reason'])])
+        events=[e for block in reversed(chain) for e in block]
+        if events:groups.append(dict(index=index,num=row['num'],events=events))
+    return groups
+
+
+def pdf(rs,uid=None,receipt=None,changes=''):
     if not rs:
         raise ValueError("چکی برای چاپ نیست.")
-    return invoice_document(rs,option(uid,'brand') if uid else {},receipt).write_pdf()
+    trails=change_trails(uid,rs) if uid and changes in ('dates','full') else []
+    return invoice_document(rs,option(uid,'brand') if uid else {},receipt,trails,changes=='full').write_pdf()
 
 
-def invoice_document(rs,brand,receipt=None):
+def invoice_document(rs,brand,receipt=None,trails=(),reasons=False):
     # Measure the actual localized running bands with the same fonts and paper width.
     from math import ceil
     template=tpl.get_template('bill.html')
     printed=stamp()
     def render(probe,top,bottom):
-        html=template.render(rs=rs,brand=brand,receipt=receipt,printed=printed,
+        html=template.render(trails=trails,reasons=reasons,rs=rs,brand=brand,receipt=receipt,printed=printed,
                              probe=probe,top=top,bottom=bottom,**helpers)
         return HTML(string=html,base_url=str(root)+'/').render()
     bands=render(True,0,0).pages[0]._page_box.children[0].children[0].children

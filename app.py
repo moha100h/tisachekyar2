@@ -676,7 +676,7 @@ def detail(cid):
     r=find(cid)
     with db(g.u['id']) as c:
         parent=parent_of(c,cid);follow=one(c,'select * from follow where cid=?',cid)
-    return render_template('detail.html',r=r,parent=parent,follow=follow,when=follow_time(follow))
+    return render_template('detail.html',r=r,trails=change_trails(g.u['id'],[r]),parent=parent,follow=follow,when=follow_time(follow))
 
 
 @app.post("/delete/<cid>")
@@ -729,7 +729,7 @@ def bill():
         records=[found[k] for k in selected]
     else:records=rows(uid,request.args)
     return send_file(
-        io.BytesIO(pdf(records,uid)),
+        io.BytesIO(pdf(records,uid,changes=request.values.get('changes',''))),
         download_name="Tisa.pdf",
         as_attachment="download" in request.args,
         mimetype="application/pdf",
