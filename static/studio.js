@@ -1,0 +1,2 @@
+const q=s=>document.querySelector(s);if(q('#back'))q('#back').onclick=()=>history.back();if(q('#lookup'))q('#lookup').oninput=e=>document.querySelectorAll('.item').forEach(x=>x.hidden=!x.textContent.includes(e.target.value.trim()));if(q('#pic')){const show=()=>{q('.searchpreview h3').textContent=q('[name=seo]').value;q('.searchpreview p').textContent=q('[name=desc]').value;q('#picview').src=q('#pic').selectedOptions[0].dataset.src};q('#compose').oninput=show;show()}
+document.querySelectorAll('[data-confirm]').forEach(f=>f.onsubmit=()=>confirm(f.dataset.confirm));

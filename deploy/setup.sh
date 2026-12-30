@@ -3,8 +3,11 @@ conf=/etc/nginx/sites-available/tisa
 state=/etc/tisa
 appdir=/opt/tisa
 data=/var/lib/tisa
+source deploy/common.sh
+if [[ ${1:-} == --domain ]];then source deploy/domain.sh;exit 0;fi
 if [[ -f $state/installed ]]; then
- echo 'Tisa already installed. No changes made.'
+ echo 'Tisa already installed. No changes made. Use update.sh or install.sh --domain for IP migration.'
+ grep -Fxq "BASE_URL=\"$(cat "$state/installed")\"" "$state/tisa.env" || fail 'Stored address mismatch. Check BASE_URL.' 
  cat "$state/installed"
  exit 0
 fi
@@ -17,6 +20,62 @@ if [[ ! -f $state/pending ]]; then
  echo "$hash" > "$state/pending"
 fi
 [[ $(cat "$state/pending") == "$hash" ]] || fail 'Resume with the same installer file.'
+answers=$state/answers
+if [[ ${1:-} == --reset-input ]];then rm -f "$answers";fi
+fields=(host domain BOT_TOKEN SMTP_HOST SMTP_PORT SMTP_USER SMTP_PASS SMTP_FROM GOOGLE_ID GOOGLE_SECRET)
+if [[ -f $answers ]];then
+ mapfile -d '' -t saved <"$answers"
+ [[ ${#saved[@]} == ${#fields[@]} ]] || fail 'Incomplete saved settings. Run with --reset-input.'
+ for i in "${!fields[@]}";do printf -v "${fields[i]}" '%s' "${saved[i]}";done
+ unset saved
+ echo "ادامه نصب: https://$host | برای اصلاح ورودی‌ها: bash install.sh --reset-input"
+else
+ echo 'چک‌یار تیسا | تنظیم اولیه • برای رد کردن گزینه‌های اختیاری Enter بزنید.'
+ ask_domain
+ if [[ -z $domain ]];then
+  ip=${TISA_IP:-$(hostname -I | awk '{print $1}')}
+  while :;do
+   IFS= read -rp "IPv4 [$ip]: " host;host=${host:-$ip}
+   if [[ $host =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] && (IFS=.;for octet in $host;do [[ $octet == 0 || $octet != 0* ]] && ((10#$octet<=255)) || exit 1;done);then break;fi
+   echo 'Invalid IPv4' >&2
+  done
+  echo 'گواهی IP خودامضاست. بعداً برای دامنه از --domain استفاده کنید.'
+ else
+  dns_check
+  echo 'قبل از ادامه: رکورد A به همین سرور، بدون AAAA نامعتبر، پورت‌های 80 و 443 باز باشند.'
+  IFS= read -rp "https://$host | قبول شرایط https://letsencrypt.org/repository/ [yes]: " consent
+  [[ ${consent,,} == yes ]] || fail 'Cancelled. Type yes to accept.'
+ fi
+ while :;do
+  IFS= read -rsp 'توکن ربات تلگرام (اختیاری): ' BOT_TOKEN;echo
+  [[ -z $BOT_TOKEN || $BOT_TOKEN =~ ^[0-9]+:[a-zA-Z0-9_-]+$ ]] && break
+  echo 'Invalid Telegram token format' >&2
+ done
+ while :;do
+  IFS= read -rp 'SMTP host: ' SMTP_HOST
+  [[ $SMTP_HOST =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]] && break;echo 'Invalid SMTP host' >&2
+ done
+ while :;do
+  IFS= read -rp 'SMTP port [587 STARTTLS / 465 TLS]: ' SMTP_PORT;SMTP_PORT=${SMTP_PORT:-587}
+  if [[ $SMTP_PORT =~ ^[0-9]{1,5}$ ]] && ((10#$SMTP_PORT>0 && 10#$SMTP_PORT<=65535));then break;fi
+  echo 'Invalid SMTP port' >&2
+ done
+ IFS= read -rp 'SMTP user [blank for trusted relay]: ' SMTP_USER
+ SMTP_PASS=''
+ if [[ -n $SMTP_USER ]];then IFS= read -rsp 'SMTP password: ' SMTP_PASS;echo;fi
+ while :;do
+  IFS= read -rp 'Sender email + SSL contact [SMTP user]: ' SMTP_FROM;SMTP_FROM=${SMTP_FROM:-$SMTP_USER}
+  [[ $SMTP_FROM =~ ^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$ ]] && break;echo 'Invalid email' >&2
+ done
+ GOOGLE_ID= GOOGLE_SECRET=
+ if [[ -n $domain ]];then
+  echo "Google redirect URI: https://$host/google/callback"
+  IFS= read -rp 'Google OAuth client ID (اختیاری): ' GOOGLE_ID
+  if [[ -n $GOOGLE_ID ]];then until [[ -n $GOOGLE_SECRET ]];do IFS= read -rsp 'Google OAuth secret: ' GOOGLE_SECRET;echo;done;fi
+ fi
+ (umask 077;for field in "${fields[@]}";do printf '%s\0' "${!field}";done >"$answers.tmp";mv "$answers.tmp" "$answers")
+fi
+if [[ -n $domain ]];then dns_check;fi
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a
 echo '[1/6] Installing packages'
 apt-get -o Acquire::Retries=3 update
@@ -28,40 +87,14 @@ echo '[2/6] Preparing application and Python environment'
 id tisa >/dev/null 2>&1 || useradd -r -d "$data" -s /usr/sbin/nologin -U tisa
 install -d -m 700 -o tisa -g tisa "$data"
 install -d -m 755 "$appdir"
-cp -r core.py app.py worker.py restore_cli.py requirements.txt templates static deploy/preflight.py "$appdir/"
+cp -r core.py app.py worker.py restore_cli.py studio.py showcase.py content.py requirements.txt templates static deploy/preflight.py "$appdir/"
 python3 -m venv "$appdir/venv"
 py=$appdir/venv/bin/python
 "$py" -m pip install --disable-pip-version-check --retries 4 --timeout 60 -q -r requirements.txt
 "$py" -m pip check
-echo '[3/6] Configuration'
-IFS= read -rp 'Domain without https:// [Enter for IPv4]: ' domain
-if [[ -n $domain ]]; then
- host=${domain,,}
- [[ ${#host} -le 253 && $host =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$ ]] || fail 'Invalid domain'
- getent ahostsv4 "$host" >/dev/null || fail 'Create the DNS A record first.'
-else
- ip=${TISA_IP:-$(hostname -I | awk '{print $1}')}
- IFS= read -rp "Server IPv4 [$ip]: " host
- host=${host:-$ip}
- python3 -c 'import ipaddress,sys; ipaddress.IPv4Address(sys.argv[1])' "$host"
-fi
-IFS= read -rsp 'Telegram bot token [Enter to skip]: ' BOT_TOKEN; echo
-[[ -z $BOT_TOKEN || $BOT_TOKEN =~ ^[0-9]+:[a-zA-Z0-9_-]+$ ]] || fail 'Invalid bot token format'
-IFS= read -rp 'SMTP host: ' SMTP_HOST
-IFS= read -rp 'SMTP port [587 STARTTLS / 465 TLS]: ' SMTP_PORT; SMTP_PORT=${SMTP_PORT:-587}
-[[ -n $SMTP_HOST && $SMTP_PORT =~ ^[0-9]{1,5}$ ]] && ((10#$SMTP_PORT>0 && 10#$SMTP_PORT<=65535)) || fail 'Invalid SMTP host or port'
-IFS= read -rp 'SMTP user [blank for trusted relay]: ' SMTP_USER
-SMTP_PASS=''
-if [[ -n $SMTP_USER ]]; then IFS= read -rsp 'SMTP password: ' SMTP_PASS; echo; fi
-IFS= read -rp 'Sender email [SMTP user]: ' SMTP_FROM; SMTP_FROM=${SMTP_FROM:-$SMTP_USER}
-GOOGLE_ID= GOOGLE_SECRET=
-if [[ -n $domain ]]; then
- echo "Redirect URI: https://$host/google/callback"
- IFS= read -rp 'Google OAuth client ID [Enter to skip]: ' GOOGLE_ID
- if [[ -n $GOOGLE_ID ]]; then IFS= read -rsp 'Google OAuth secret: ' GOOGLE_SECRET; echo; [[ -n $GOOGLE_SECRET ]] || fail 'Missing OAuth secret'; fi
-fi
+echo '[3/6] Testing settings'
 export BASE_URL="https://$host" SMTP_HOST SMTP_PORT SMTP_PASS SMTP_USER SMTP_FROM BOT_TOKEN GOOGLE_ID GOOGLE_SECRET
-(cd "$appdir" && runuser -u tisa -- "$py" preflight.py)
+(cd "$appdir" && runuser -u tisa -- "$py" preflight.py) || fail 'Check SMTP or bot settings. Run: bash install.sh --reset-input'
 if [[ ! -e $state/key ]]; then (umask 077; openssl rand -hex 48 >"$state/key.tmp"; mv "$state/key.tmp" "$state/key"); fi
 TISA_SECRET=$(cat "$state/key"); [[ ${#TISA_SECRET} == 96 ]] || fail 'Check key file.'
 export TISA_SECRET TISA_DATA=$data
@@ -99,22 +132,9 @@ apply_site(){
 tls=()
 if [[ -n $domain ]]; then
  install -d -m 755 /var/www/tisa-acme
- cat >site <<EOF
-server {
- listen 80;
- server_name $host;
- location ^~ /.well-known/acme-challenge/ { root /var/www/tisa-acme; }
- location / { return 301 https://$host\$request_uri; }
-}
-EOF
+ http_block >site
  apply_site
- certbot certonly --webroot -w /var/www/tisa-acme --non-interactive --agree-tos --email "$SMTP_FROM" --keep-until-expiring --cert-name "$host" -d "$host"
- cert=/etc/letsencrypt/live/$host/fullchain.pem
- key=/etc/letsencrypt/live/$host/privkey.pem
- install -d /etc/letsencrypt/renewal-hooks/deploy
- printf '#!/bin/sh\nnginx -t && systemctl reload nginx\n' >/etc/letsencrypt/renewal-hooks/deploy/tisa-reload
- chmod 755 /etc/letsencrypt/renewal-hooks/deploy/tisa-reload
- systemctl enable --now certbot.timer
+ issue
 else
  cert=$state/ip.crt; key=$state/ip.key
  openssl req -x509 -newkey rsa:3072 -nodes -days 365 -keyout "$key" -out "$cert" -subj "/CN=$host" -addext "subjectAltName=IP:$host" 2>openssl.log || { cat openssl.log; exit 1; }
@@ -123,32 +143,18 @@ else
  tls=(--cacert "$cert")
  echo "server { listen 80; server_name $host; return 301 https://$host\$request_uri; }" >site
 fi
-cat >>site <<EOF
-server {
- listen 443 ssl;
- server_name $host;
- ssl_certificate $cert;
- ssl_certificate_key $key;
- client_max_body_size 512m;
- access_log off;
- location / {
-  proxy_set_header Host $host;
-  proxy_set_header X-Real-IP \$remote_addr;
-  proxy_set_header X-Forwarded-Proto https;
-  proxy_read_timeout 310s;
-  proxy_pass http://127.0.0.1:8724;
- }
-}
-EOF
+tls_block >>site
 apply_site
 echo '[6/6] Checking HTTPS, assets and each service'
-sleep 2
 for unit in "${units[@]}" nginx; do systemctl is-active --quiet "$unit" || fail "Service failed: $unit"; done
-for path in login static/app.js static/style.css; do
- curl --noproxy '*' --resolve "$host:443:127.0.0.1" "${tls[@]}" -fsS --max-time 15 "$BASE_URL/$path" >response
- [[ -s response ]] || fail 'Empty response'
- if [[ $path == login ]]; then grep -q 'ورود به حساب' response; fi
-done
-echo "$BASE_URL" >"$state/installed"
+ok=0
+for attempt in {1..8};do sleep 1;if site_check;then ok=1;break;fi;done
+((ok)) || fail 'HTTPS failed: verify BASE_URL, certificate and server_name. Retry with same installer.'
+grep -Fxq "BASE_URL=\"$BASE_URL\"" "$state/tisa.env" || fail 'BASE_URL mismatch'
+printf '%s\n' "$hash" >"$appdir/.release"
+echo "$BASE_URL" >"$state/installed.tmp"
+rm -f "$answers"
+mv "$state/installed.tmp" "$state/installed"
 rm -f "$state/pending"
-echo "TISA CHECKYAR: $BASE_URL"
+echo "TISA CHECKYAR: $BASE_URL/login"
+if [[ -n $domain ]];then public_check;fi

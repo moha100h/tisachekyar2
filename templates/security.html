@@ -1,4 +1,4 @@
-{% extends 'base.html' %}{% block body %}
+{% extends 'base.html' %}{% block body %}{% if g.trial %}<p class="notice">تنظیمات امنیتی فقط در حساب شخصی قابل تغییرند.</p><fieldset disabled>{% endif %}
 <div class="columns"><div class="stack">
 <section class="panel stack"><h2>{{icon('user-round')}} امنیت و ورود</h2>
 <small>برای تغییر تنظیمات یا ثبت کلید، رمز فعلی یا کد ایمیل را وارد کنید. برای اولین فعال‌سازی ورود دومرحله‌ای، کد ایمیلی لازم است.</small>
@@ -14,4 +14,4 @@
 {% if count %}<button type="button" class="light" data-op="keys">حذف همه کلیدها</button>{% endif %}
 {% if g.u.chat %}<h3>بازگردانی از تلگرام</h3><button type="button" class="light" data-op="grant">مجوز یک‌بارمصرف ۳ دقیقه‌ای</button>{% endif %}</form></section>
 <section class="panel stack"><h2>نشست‌های فعال</h2>{% for d in devices %}<div class="device"><b>{{'همین دستگاه' if d.sid==session.sid else 'دستگاه دیگر'}}</b><small dir="ltr">{{d.dev}}</small>{% if d.sid!=session.sid %}<form method="post">{{csrf()}}<input type="hidden" name="op" value="end"><input name="target" type="hidden" value="{{d.sid}}"><button class="light">قطع نشست</button></form>{% endif %}</div>{% endfor %}<form method="post" data-confirm="همه دستگاه‌ها خارج شوند؟">{{csrf()}}<input name="op" type="hidden" value="all"><button class="danger">خروج از همه دستگاه‌ها</button></form></section></div>
-{% include 'recent.html' %}</div>{% endblock %}
+{% include 'recent.html' %}</div>{% if g.trial %}</fieldset>{% endif %}{% endblock %}

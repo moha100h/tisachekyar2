@@ -14,6 +14,9 @@ grep -Fxq "TISA_SECRET=\"$(cat "$state/key")\"" "$state/tisa.env" || fail 'Key m
 url=$(sed -n 's/^BASE_URL="\(https:\/\/[A-Za-z0-9.-]*\)"$/\1/p' "$state/tisa.env")
 [[ -n $url ]] || fail 'Check BASE_URL.'
 host=${url#https://}
+if [[ -e $state/installed && $(cat "$state/installed") != "$url" ]];then fail 'BASE_URL and installed differ. No changes.';fi
+tls=()
+if [[ $host =~ ^[0-9.]+$ ]];then tls=(--cacert "$state/ip.crt");fi
 deps=0
 if ! cmp -s requirements.txt "$appdir/requirements.txt"; then
  [[ $(sha256sum "$appdir/requirements.txt" | cut -d' ' -f1) == cbe61da5fb1a1c7fb4755b1aa351935d9c2677bcc1f2f8a0908726becf928d8c ]] || fail 'Unknown dependency set.'
@@ -22,7 +25,7 @@ fi
 units=(tisa tisa@alerts tisa@backup)
 if systemctl is-active --quiet tisa@bot; then units+=(tisa@bot); elif systemctl is-enabled --quiet tisa@bot; then fail 'Enabled bot is not running. Check it first.'; fi
 for unit in nginx "${units[@]}"; do systemctl is-active --quiet "$unit" || fail "Service not running: $unit"; done
-if [[ -f $appdir/.release ]] && [[ $(cat "$appdir/.release") == "$hash" ]]; then echo 'Already up to date: 3.0.6'; exit 0; fi
+if [[ -f $appdir/.release ]] && [[ $(cat "$appdir/.release") == "$hash" ]]; then echo 'Already up to date: 3.1.5'; exit 0; fi
 umask 077
 install -d -m 700 "$vault"
 stamp=$(date -u +%Y%m%dT%H%M%SZ)-$$
@@ -61,7 +64,7 @@ if (( deps )); then
  "$next/venv/bin/python" -m pip check
  umask 077
 fi
-cp -a app.py core.py worker.py restore_cli.py templates static requirements.txt deploy/preflight.py "$next/"
+cp -a app.py core.py worker.py restore_cli.py studio.py showcase.py content.py templates static requirements.txt deploy/preflight.py "$next/"
 printf '%s\n' "$hash" >"$next/.release"
 (cd "$next" && runuser -u tisa -- env BASE_URL="$url" PYTHONDONTWRITEBYTECODE=1 "$next/venv/bin/python" preflight.py --offline)
 printf '[2/4] Offline snapshot: %s\n' "$snap"
@@ -79,16 +82,16 @@ systemctl start "${units[@]}"
 echo '[4/4] Checking HTTPS and services'
 ok=0
 for attempt in {1..15}; do
- if curl -kfsS --noproxy '*' --max-time 5 --resolve "$host:443:127.0.0.1" "$url/login" >response 2>/dev/null && grep -q 'ورود به حساب' response; then ok=1;break; fi
+ if curl -q "${tls[@]}" -fsS --noproxy '*' --max-time 5 --resolve "$host:443:127.0.0.1" "$url/login" >response 2>/dev/null && grep -q 'ورود به حساب' response; then ok=1;break; fi
  sleep 1
 done
 (( ok )) || fail 'Login check failed.'
 for f in app.js style.css; do
- curl -kfsS --noproxy '*' --max-time 10 --resolve "$host:443:127.0.0.1" "$url/static/$f" >response
+ curl -q "${tls[@]}" -fsS --noproxy '*' --max-time 10 --resolve "$host:443:127.0.0.1" "$url/static/$f" >response
  cmp -s response "static/$f" || fail "Unexpected content: $f"
 done
 for unit in nginx "${units[@]}"; do systemctl is-active --quiet "$unit" || fail "Service check failed: $unit"; done
 committed=1
 rm -rf -- "$old"
-echo "TISA CHECKYAR 3.0.6 OK: $url"
+echo "TISA CHECKYAR 3.1.5 OK: $url"
 echo "Private offline backup: $snap/full.tar"

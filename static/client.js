@@ -1,13 +1,17 @@
 (()=>{
 const csrf=document.body.dataset.token;
-if($('#findHelp'))$('#findHelp').oninput=e=>{let count=0;for(let x of $$('.manual details')){x.hidden=!x.textContent.includes(e.target.value.trim());if(!x.hidden)count++}$('#noHelp').hidden=!!count};
+if($('#findHelp')){
+ const norm=s=>s.replace(/ي/g,'ی').replace(/ك/g,'ک').replace(/[\s‌]/g,'').toLowerCase();
+ const chapters=$$('.manual details').map(x=>[x,norm(x.textContent)]);
+ $('#findHelp').oninput=e=>{const term=norm(e.target.value);let count=0;for(const [x,text] of chapters){x.hidden=!text.includes(term);if(!x.hidden)count++}$('#noHelp').hidden=!!count};
+}
 const post=async(url,data={})=>{
  let body=data instanceof FormData?data:new URLSearchParams(data);body.set('csrf',csrf);
- const r=await fetch(url,{method:'POST',body,headers:{'X-Tisa':'1'}});
+ const r=await fetch(scoped312(url),{method:'POST',body,headers:{'X-Tisa':'1'}});
  if(r.redirected){location.assign(r.url);return {}}
  const res=await r.json().catch(()=>({}));if(res.review && confirm('هشدار ثبت گروهی\n'+res.error+'\nتأیید و ثبت همه؟')){body.set('ack',res.review);return post(url,body)}if(!r.ok)throw Error(res.error||'درخواست انجام نشد؛ دوباره تلاش کنید.');return res;
 };
-const pref=k=>localStorage.getItem('ti-'+k),set=(k,v)=>localStorage.setItem('ti-'+k,v);
+const pref=k=>localStorage.getItem(mount312+'ti-'+k),set=(k,v)=>localStorage.setItem(mount312+'ti-'+k,v);
 const theme=()=>{document.body.classList.toggle('night',pref('night')==='1');document.body.classList.toggle('masked',pref('mask')==='1')};theme();
 function amounts(){
  const toman=pref('unit')==='تومان';const unit=toman?'تومان':'ریال';
@@ -19,7 +23,7 @@ function amounts(){
 }
 const small='صفر یک دو سه چهار پنج شش هفت هشت نه ده یازده دوازده سیزده چهارده پانزده شانزده هفده هجده نوزده'.split(' '),tens='- - بیست سی چهل پنجاه شصت هفتاد هشتاد نود'.split(' '),hundreds='- صد دویست سیصد چهارصد پانصد ششصد هفتصد هشتصد نهصد'.split(' '),powers=['','هزار','میلیون','میلیارد','تریلیون','کوادریلیون'];
 function words(el){let s=clean(el.value),out=[];if(/^\d{1,18}$/.test(s))for(let i=0;s.length;i++,s=s.slice(0,-3)){let n=Number(s.slice(-3));if(!n)continue;let a=[];if(n>=100)a.push(hundreds[Math.floor(n/100)]);n%=100;if(n>=20){a.push(tens[Math.floor(n/10)]);n%=10}if(n)a.push(small[n]);out.unshift((a.join(' و ')+' '+powers[i]).trim())}el.parentElement.querySelector('.letters').textContent=out.length?out.join(' و ')+' ریال':''}
-amounts();new MutationObserver(ms=>{if(ms.some(m=>[...m.addedNodes].some(n=>n.nodeType===1)))amounts()}).observe(document.body,{subtree:true,childList:true});
+amounts();new MutationObserver(ms=>{if(ms.some(m=>[...m.addedNodes].some(n=>n.nodeType===1&&(n.matches('[data-amt],[data-unit],input[name=amount]')||n.querySelector('[data-amt],[data-unit],input[name=amount]')))))amounts()}).observe(document.body,{subtree:true,childList:true});
 document.addEventListener('input',e=>{if(e.target.name==='amount')words(e.target)});
 function eye(notify=false){
  const button=$('#mask');if(!button)return;
@@ -29,7 +33,7 @@ function eye(notify=false){
  if(notify)message(hidden?'مبلغ‌ها در پنل مخفی شدند. چاپ و خروجی‌ها همچنان مبلغ دارند.':'مبلغ‌ها دوباره نمایش داده می‌شوند.');
 }
 eye();if($('#mask'))$('#mask').onclick=()=>{set('mask',pref('mask')==='1'?'0':'1');eye(true)};
-window.addEventListener('storage',e=>{if(e.key==='ti-mask')eye()});
+window.addEventListener('storage',e=>{if(e.key===mount312+'ti-mask')eye();if(e.key===mount312+'ti-night'){theme();if($('#night'))$('#night').checked=pref('night')==='1'}if(e.key===mount312+'ti-unit'){amounts();if($('#currency'))$('#currency').value=pref('unit')||'ریال'}});
 if($('#night')){let n=$('#night'),u=$('#currency');n.checked=pref('night')==='1';n.onchange=()=>{set('night',n.checked?'1':'0');theme()};u.value=pref('unit')||'ریال';u.onchange=()=>{set('unit',u.value);amounts()}}
 document.addEventListener('change',e=>{if(e.target.name==='star')filter()});
 const from64=x=>Uint8Array.from(atob(x.replace(/-/g,'+').replace(/_/g,'/')),x=>x.charCodeAt(0));
@@ -59,6 +63,7 @@ document.addEventListener('click',async e=>{
  if('code'in d){await post('/security',{op:'code'});message('کد تأیید به ایمیل ارسال شد. اعتبار: ۵ دقیقه.')}
  if(d.op&&confirm(b.textContent+'؟')){b.form.elements.op.value=d.op;b.form.requestSubmit()}
  if(d.copy){await navigator.clipboard.writeText(d.copy);feedback('شناسه کپی شد.')}
+ if(d.share&&mount312&&!d.share.startsWith("نمونه آزمایشی تیسا"))d.share='نمونه آزمایشی تیسا • فاقد اعتبار مالی\n'+d.share;
  if(d.share&&confirm('این اطلاعات به اشتراک گذاشته شود؟\n'+d.share)){if(navigator.share)await navigator.share({text:d.share});else{await navigator.clipboard.writeText(d.share);feedback('خلاصه برای ارسال کپی شد.')}}
  if(d.star){let on=b.getAttribute('aria-pressed')!=='true';await post('/mark/'+d.star,{on:on?'1':'0'});b.setAttribute('aria-pressed',String(on));b.textContent=on?'★ حذف نشان':'☆ نشان کردن';if($('#filters'))filter()}
  if(d.forget&&confirm('فیلتر حذف شود؟')){await post('/filters',{remove:'1',label:d.forget});filter()}
@@ -67,13 +72,13 @@ document.addEventListener('click',async e=>{
 });
 if($('#batch')){
  function add(){let row=$('#batchRow').content.firstElementChild.cloneNode(true);let last=$('#items').lastElementChild;if(last)for(let x of $$('[data-k]',row))if(!['num','sayad'].includes(x.dataset.k))x.value=$(`[data-k=${x.dataset.k}]`,last).value;$('[data-remove-row]',row).onclick=()=>{if($$('.batchRow').length>1)row.remove()};$('#items').append(row)}add();$('#addRow').onclick=add;
- for(let f of [$('#batch'),$('#import26')])f.addEventListener('submit',async e=>{e.preventDefault();e.stopPropagation();if(busy||!confirm('همه ردیف‌ها ثبت شوند؟'))return;busy=true;try{let fd=new FormData(f);if(f.id==='batch')fd.set('items',JSON.stringify($$('.batchRow').map(r=>Object.fromEntries($$('[data-k]',r).map(x=>[x.dataset.k,x.value])))));const data=await post('/batch',fd);if(data.ok)location.assign('/?page=ledger&sort=latest')}catch(err){message(err.message)}finally{busy=false}})
+ for(let f of [$('#batch'),$('#import26')])f.addEventListener('submit',async e=>{e.preventDefault();e.stopPropagation();if(busy||!confirm('همه ردیف‌ها ثبت شوند؟'))return;busy=true;try{let fd=new FormData(f);if(f.id==='batch')fd.set('items',JSON.stringify($$('.batchRow').map(r=>Object.fromEntries($$('[data-k]',r).map(x=>[x.dataset.k,x.value])))));const data=await post('/batch',fd);if(data.ok)location.assign(mount312+'/?page=ledger&sort=latest')}catch(err){message(err.message)}finally{busy=false}})
 }
 let install;
 window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();install=e});
 if($('#install26'))$('#install26').onclick=async()=>{if(install){await install.prompt();install=null}else $('#installTip').textContent=matchMedia('(display-mode: standalone)').matches?'برنامه نصب شده است.':'از منوی مرورگر گزینه Install app یا در Safari دکمه اشتراک‌گذاری و سپس Add to Home Screen را انتخاب کنید. HTTPS معتبر لازم است.'};
 const offline=document.createElement('div');offline.id='offline26';offline.textContent='ارتباط قطع است؛ ثبت اطلاعات به اینترنت نیاز دارد.';document.body.append(offline);let connection=()=>offline.hidden=navigator.onLine;window.addEventListener('online',connection);window.addEventListener('offline',connection);connection();
-if('serviceWorker'in navigator)navigator.serviceWorker.register('/sw.js').then(r=>{const offer=()=>{if(!r.waiting||!navigator.serviceWorker.controller)return;const btn=document.createElement('button');btn.id='upgrade26';btn.textContent='نسخه تازه • به‌روزرسانی';btn.onclick=()=>{if(!busy&&!dirty&&confirm('پس از ذخیره فرم‌ها، نسخه جدید بارگذاری شود؟')){navigator.serviceWorker.addEventListener('controllerchange',()=>location.reload(),{once:true});r.waiting.postMessage('activate')}};document.body.append(btn)};offer();r.addEventListener('updatefound',()=>{const w=r.installing;w?.addEventListener('statechange',()=>{if(w.state==='installed')offer()})})}).catch(()=>{});
+if(!mount312&&'serviceWorker'in navigator)navigator.serviceWorker.register('/sw.js').then(r=>{const offer=()=>{if(!r.waiting||!navigator.serviceWorker.controller)return;const btn=document.createElement('button');btn.id='upgrade26';btn.textContent='نسخه تازه • به‌روزرسانی';btn.onclick=()=>{if(!busy&&!dirty&&confirm('پس از ذخیره فرم‌ها، نسخه جدید بارگذاری شود؟')){navigator.serviceWorker.addEventListener('controllerchange',()=>location.reload(),{once:true});r.waiting.postMessage('activate')}};document.body.append(btn)};offer();r.addEventListener('updatefound',()=>{const w=r.installing;w?.addEventListener('statechange',()=>{if(w.state==='installed')offer()})})}).catch(()=>{});
 const timeout=Number(document.body.dataset.idle)*60000;
 if(timeout){let last=Date.now(),sync=last;const check=()=>{if(Date.now()-last>=timeout){document.documentElement.classList.add('blocked');location.replace('/lock');return false}return true};setInterval(check,5000);document.addEventListener('visibilitychange',check);for(let ev of ['keydown','pointerdown','wheel'])document.addEventListener(ev,e=>{if(!e.isTrusted||!check())return;last=Date.now();if(last-sync>45000){sync=last;post('/alive').catch(()=>{})}},{passive:true})}
 })();
