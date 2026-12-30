@@ -889,6 +889,8 @@ if __name__ == "__main__":
     task = sys.argv[1]
     if task=='backup':
         import threading
+        import growth
+        threading.Thread(target=growth.loop,daemon=True).start()
         threading.Thread(target=housekeeping,daemon=True).start()
     if task=='alerts' and env('BOT_TOKEN'):
         import threading

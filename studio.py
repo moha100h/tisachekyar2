@@ -1,8 +1,18 @@
 from content import *
+import growth
 import os, json, re, time, sqlite3, secrets, base64, io, datetime as dt, hashlib, hmac
 from contextlib import contextmanager, closing
 from zoneinfo import ZoneInfo
-from flask import request, render_template, abort, redirect, session, g, Response, send_file
+from flask import (
+    request,
+    render_template,
+    abort,
+    redirect,
+    session,
+    g,
+    Response,
+    send_file,
+)
 from werkzeug.security import generate_password_hash, check_password_hash
 from cryptography.hazmat.primitives.twofactor.totp import TOTP
 from cryptography.hazmat.primitives.hashes import SHA1
@@ -20,7 +30,11 @@ site = os.getenv("BASE_URL", "").rstrip("/") or "https://tisachek.ir"
 
 
 def date(t):
-    return jd.datetime.fromtimestamp(t, zone).strftime("%Y/%m/%d %H:%M") if t else "پیش‌نویس"
+    return (
+        jd.datetime.fromtimestamp(t, zone).strftime("%Y/%m/%d %H:%M")
+        if t
+        else "پیش‌نویس"
+    )
 
 
 def iso(t):
@@ -80,8 +94,11 @@ def init():
                 contact="",
             )
             c.executemany(
-                "insert into pages values(?,?,?,?,1)", [(k, dump(v), t, t) for k, v in rows.items()]
+                "insert into pages values(?,?,?,?,1)",
+                [(k, dump(v), t, t) for k, v in rows.items()],
             )
+
+        growth.migrate(c, rows, utc())
 
 
 init()
@@ -93,13 +110,18 @@ def enroll():
     if len(sys.argv) != 3:
         raise SystemExit("studio.py admin|writer|disable USER")
     role, name = sys.argv[1:]
-    assert role in ("admin", "writer", "disable") and re.fullmatch("[a-z0-9_-]{3,32}", name)
+    assert role in ("admin", "writer", "disable") and re.fullmatch(
+        "[a-z0-9_-]{3,32}", name
+    )
     if role != "disable":
         pw = getpass.getpass("New password (14+ characters): ")
         if not 14 <= len(pw) <= 160 or pw != getpass.getpass("Repeat: "):
             raise SystemExit("Check password")
         key = secrets.token_bytes(20)
-        print("Authenticator manual key (keep private, time-based):", base64.b32encode(key).decode())
+        print(
+            "Authenticator manual key (keep private, time-based):",
+            base64.b32encode(key).decode(),
+        )
         if not verify(key, input("Authenticator code: "), utc()):
             raise SystemExit("Not saved")
     with conn() as c:
@@ -107,7 +129,8 @@ def enroll():
         c.execute("delete from staff where login=?", (name,))
         if role != "disable":
             c.execute(
-                "insert into staff values(?,?,?,?,0)", (name, generate_password_hash(pw), key, role)
+                "insert into staff values(?,?,?,?,0)",
+                (name, generate_password_hash(pw), key, role),
             )
         c.execute("insert into log values(?,?,?)", (utc(), "CLI", role + ": " + name))
 
@@ -135,7 +158,8 @@ def stat(name, uid=None, visitor=None):
 
             def add(n):
                 c.execute(
-                    "insert into totals values(?,?,1) on conflict(day,name) do update set n=n+1", (d, n)
+                    "insert into totals values(?,?,1) on conflict(day,name) do update set n=n+1",
+                    (d, n),
                 )
 
             add(name)
@@ -144,7 +168,8 @@ def stat(name, uid=None, visitor=None):
                 add(visitor[0])
                 add("بازدید")
                 if c.execute(
-                    "insert or ignore into visitors values(?,?)", (d, sign(d + visitor[1]))
+                    "insert or ignore into visitors values(?,?)",
+                    (d, sign(d + visitor[1])),
                 ).rowcount:
                     add("بازدیدکننده تقریبی")
     except sqlite3.Error:
@@ -152,14 +177,18 @@ def stat(name, uid=None, visitor=None):
 
 
 def sign(s):
-    return hmac.new(os.environ["TISA_SECRET"].encode(), s.encode(), hashlib.sha256).hexdigest()
+    return hmac.new(
+        os.environ["TISA_SECRET"].encode(), s.encode(), hashlib.sha256
+    ).hexdigest()
 
 
 def docs(c, all=False):
     return {
         k: dict(json.loads(j), at=a, modified=m, rev=r, key=k)
         for k, j, a, m, r in c.execute(
-            "select * from pages " + ("" if all else "where at>0 and at<=? ") + "order by k",
+            "select * from pages "
+            + ("" if all else "where at>0 and at<=? ")
+            + "order by k",
             () if all else (utc(),),
         )
     }
@@ -174,7 +203,9 @@ def visible(p):
 
 
 def src(pic):
-    return "/media/" + pic if pic.startswith("img-") else "/static/show-" + pic + ".webp"
+    return (
+        "/media/" + pic if pic.startswith("img-") else "/static/show-" + pic + ".webp"
+    )
 
 
 def getimage(c, name):
@@ -228,25 +259,35 @@ def makecover(title, b):
 
 from functools import lru_cache
 
+
 # Only session-independent HTML. Previews and redirects never enter this cache.
-@lru_cache(maxsize=64)
+@lru_cache(maxsize=96)
 def published(k, version, last_publication, local_day):
     return render_page(k, False)
 
+
 def public(k, preview=False):
-    if preview or k == 'demo':return render_page(k,preview)
+    if preview or k == "demo":
+        return render_page(k, preview)
     with conn() as c:
-        key=c.execute('select v,(select max(at) from pages where at<=?) from render_version where id=1 and exists(select 1 from pages where k=? and at>0 and at<=?)',(utc(),k,utc())).fetchone()
-    if not key:return render_page(k,False)
-    g.pub=True
-    return published(k,*key,day())
+        key = c.execute(
+            "select v,(select max(at) from pages where at<=?) from render_version where id=1 and exists(select 1 from pages where k=? and at>0 and at<=?)",
+            (utc(), k, utc()),
+        ).fetchone()
+    if not key:
+        return render_page(k, False)
+    g.pub = True
+    return published(k, *key, day())
+
 
 def render_page(k, preview=False):
-    if k=="demo":return redirect("/demo")
+    if k == "demo":
+        return redirect("/demo")
     with conn() as c:
         items = docs(c)
         if preview:
             items[k] = docs(c, True).get(k)
+        picks = growth.targets(c, k, items)
         p = items.get(k)
         if not p:
             dest = c.execute("select dst from links where src=?", (k,)).fetchone()
@@ -260,10 +301,13 @@ def render_page(k, preview=False):
     url = site + path(k)
     pic = site + "/social/" + k + ".jpg?v=" + str(p["rev"])
     posts = sorted(
-        [v for v in items.values() if v["kind"] == "post"], key=lambda v: (-v["at"], v["rank"])
+        [v for v in items.values() if v["kind"] == "post"],
+        key=lambda v: (-v["at"], v["rank"]),
     )
     jobs = [v for v in items.values() if v["kind"] == "job"]
-    qs = sorted([v for v in items.values() if v["kind"] == "faq"], key=lambda v: v["rank"])
+    qs = sorted(
+        [v for v in items.values() if v["kind"] == "faq"], key=lambda v: v["rank"]
+    )
     org = {
         "@type": "Organization",
         "name": brand,
@@ -280,13 +324,31 @@ def render_page(k, preview=False):
             "image": pic,
         }
     ]
+    if items["home"].get("owner"):
+        org["legalName"] = items["home"]["owner"]
+    if items["home"].get("contact"):
+        org["email"] = items["home"]["contact"]
+    schema.append(
+        {
+            "@type": "ImageObject",
+            "contentUrl": pic,
+            "width": 1200,
+            "height": 630,
+            "caption": p["title"],
+        }
+    )
     if k == "home":
         schema.extend(
             [
                 org,
-                {"@type": "WebSite", "name": brand, "alternateName": "TISA CHECKYAR", "url": url},
                 {
-                    "@type": "WebApplication",
+                    "@type": "WebSite",
+                    "name": brand,
+                    "alternateName": "TISA CHECKYAR",
+                    "url": url,
+                },
+                {
+                    "@type": ["WebApplication", "SoftwareApplication"],
                     "name": brand,
                     "url": url,
                     "operatingSystem": "Web",
@@ -294,6 +356,18 @@ def render_page(k, preview=False):
                     "description": intro,
                 },
             ]
+        )
+    if k.startswith("tools/"):
+        schema.append(
+            {
+                "@type": ["SoftwareApplication", "WebApplication"],
+                "url": url,
+                "name": p["title"],
+                "description": p["desc"],
+                "operatingSystem": "Web",
+                "applicationCategory": "FinanceApplication",
+                "provider": org,
+            }
         )
     if k == "faq" and qs:
         schema.append(
@@ -312,13 +386,17 @@ def render_page(k, preview=False):
     if p["kind"] == "post":
         schema.append(
             {
-                "@type": "Article",
+                "@type": ["Article", "BlogPosting"],
                 "headline": p["title"],
                 "image": pic,
                 "datePublished": iso(p["at"] or utc()),
                 "dateModified": iso(max(p["modified"], p["at"])),
                 "author": {
-                    "@type": "Organization" if p["author"].startswith("تحریریه") else "Person",
+                    "@type": (
+                        "Organization"
+                        if p["author"].startswith("تحریریه")
+                        else "Person"
+                    ),
                     "name": p["author"],
                 },
                 "publisher": org,
@@ -327,7 +405,15 @@ def render_page(k, preview=False):
         )
     trail = (
         ["home"]
-        + ({"post": ["blog"], "job": ["industries"]}.get(p["kind"], []))
+        + (
+            ["tools"]
+            if k.startswith("tools/")
+            else (
+                ["blog"]
+                if k.startswith("learn/")
+                else {"post": ["blog"], "job": ["industries"]}.get(p["kind"], [])
+            )
+        )
         + ([] if k == "home" else [k])
     )
     if len(trail) > 1:
@@ -345,10 +431,14 @@ def render_page(k, preview=False):
                 ],
             }
         )
-    related = sorted([v for v in posts if v != p], key=lambda v: v["category"] != p["category"])
+    related = sorted(
+        [v for v in posts if v != p], key=lambda v: v["category"] != p["category"]
+    )
     return render_template(
         "public.html",
         **locals(),
+        tools=growth.TOOLS,
+        hubs=growth.HUBS,
         topics=topics,
         nav=nav,
         features=features,
@@ -394,21 +484,67 @@ def bind(app, bot, limit):
         n = bot()
         return redirect("https://t.me/" + n if n else "/settings#telegram")
 
+    with conn() as c:
+        index_key = growth.pref(c, "key")
+
+    @app.get("/" + index_key + ".txt")
+    def key320():
+        return Response(index_key, mimetype="text/plain")
+
+    @app.get("/llms.txt")
+    def guide320():
+        with conn() as c:
+            pages = growth.public(docs(c))
+        lines = [
+            "# چک‌یار تیسا",
+            "> دفتر آنلاین مدیریت و یادآوری چک؛ نه بانک یا مرجع استعلام.",
+            "",
+            "## صفحات عمومی",
+        ]
+        for s, x in pages.items():
+            clean = lambda t: re.sub(r"[\[\]<>\r\n]", " ", t)
+            lines.append(
+                "- ["
+                + clean(x["title"])
+                + "]("
+                + site
+                + path(s)
+                + "): "
+                + clean(x["desc"])
+            )
+        return Response("\n".join(lines) + "\n", mimetype="text/plain")
+
     @app.get("/robots.txt")
     def robots311():
         return Response(
-            "User-agent: *\nAllow: /\nSitemap: " + site + "/sitemap.xml\n", mimetype="text/plain"
+            "User-agent: *\nAllow: /\nSitemap: " + site + "/sitemap.xml\n",
+            mimetype="text/plain",
         )
 
     @app.get("/sitemap.xml")
     def map311():
         with conn() as c:
             pages = docs(c)
+
+        def updated(k, p):
+            t = max(p["at"], p["modified"])
+            for s, v in pages.items():
+                if (
+                    (k == "home" and v["kind"] in ["post", "faq", "job"])
+                    or (k == "blog" and v["kind"] == "post")
+                    or (k == "faq" and v["kind"] == "faq")
+                    or (k == "tools" and s.startswith("tools/"))
+                    or (k.startswith("learn/") and v.get("hub") == k[6:])
+                    or (k in ("about", "trust", "privacy", "contact") and s == "home")
+                ):
+                    t = max(t, v["at"], v["modified"])
+            return t
+
         xml = "".join(
             "<url><loc>"
             + escape(site + path(k))
             + "</loc><lastmod>"
-            + iso(max(p["modified"], p["at"]))
+            + iso(updated(k, p))
             + "</lastmod></url>"
             for k, p in pages.items()
             if visible(p)
@@ -435,19 +571,49 @@ def bind(app, bot, limit):
             abort(400)
         k = data["page"]
         source = data.get("source")
-        source = source if source in ["گوگل", "تلگرام", "اینستاگرام"] else "مستقیم و سایر"
+        source = (
+            source if source in ["گوگل", "تلگرام", "اینستاگرام"] else "مستقیم و سایر"
+        )
         with conn() as c:
             if not c.execute(
                 "select 1 from pages where k=? and at between 1 and ? and json_extract(doc,'$.kind')!='faq'",
                 (k, utc()),
             ).fetchone():
                 abort(400)
+        if "metric" in data:
+            name = data["metric"]
+            v = data.get("value")
+            if (
+                name not in ("LCP", "INP", "CLS", "TTFB")
+                or type(v) not in (int, float)
+                or not 0 <= v < 600000
+            ):
+                abort(400)
+            limit("vitals:" + ip(), 180, 60)
+            with conn() as c:
+                c.execute("insert into vitals values(?,?,?)", (utc(), name, v))
+                c.execute("delete from vitals where rowid<=last_insert_rowid()-50000")
+            return "", 204
         stat(path(k), visitor=(source, ip() + request.user_agent.string[:160]))
         return "", 204
 
     @app.errorhandler(404)
     def missing(e):
-        if request.path.startswith(("/blog/", "/for/")) and request.method == "GET":
+        if (
+            re.fullmatch(r"/(blog|for|tools|learn)/[a-z-]{1,55}", request.path)
+            and request.method == "GET"
+        ):
+            try:
+                with conn() as c:
+                    c.execute(
+                        "insert into miss values(?,1,?) on conflict(path) do update set n=n+1,at=excluded.at",
+                        (request.path, utc()),
+                    )
+                    c.execute(
+                        "delete from miss where rowid<= (select max(rowid)-500 from miss)"
+                    )
+            except sqlite3.Error:
+                pass
             stat("خطای ۴۰۴ محتوا")
         return e.get_response()
 
@@ -489,7 +655,11 @@ def signin(c, f, limit):
         row
         and check_password_hash(row["pw"], f.get("pw", "")[:160])
         and verify(
-            row["key"], f.get("otp", "").strip().translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹", "0123456789")), t
+            row["key"],
+            f.get("otp", "")
+            .strip()
+            .translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹", "0123456789")),
+            t,
         )
     ):
         if c.execute(
@@ -503,7 +673,12 @@ def signin(c, f, limit):
             session.update(studio=sid, guard=secrets.token_urlsafe())
             c.execute("insert into log values(?,?,?)", (t, name, "ورود"))
             return redirect("/studio")
-    return render_template("studio.html", error="نام، رمز یا کد معتبر نیست. برای کد جدید صبر کنید."), 403
+    return (
+        render_template(
+            "studio.html", error="نام، رمز یا کد معتبر نیست. برای کد جدید صبر کنید."
+        ),
+        403,
+    )
 
 
 def console(limit):
@@ -512,7 +687,9 @@ def console(limit):
     f = request.form
     post = request.method == "POST"
     op = f.get("op", "")
-    if post and not hmac.compare_digest(f.get("guard", "").encode(), session["guard"].encode()):
+    if post and not hmac.compare_digest(
+        f.get("guard", "").encode(), session["guard"].encode()
+    ):
         abort(400)
     with conn() as c:
         sid = sign(session.get("studio", ""))
@@ -523,9 +700,9 @@ def console(limit):
         if not u:
             if post and op == "login":
                 return signin(c, f, limit)
-            return render_template("studio.html", error="نشست تمام شد." if post else ""), (
-                403 if post else 200
-            )
+            return render_template(
+                "studio.html", error="نشست تمام شد." if post else ""
+            ), (403 if post else 200)
         if op == "exit":
             c.execute("delete from sessions where id=?", (sid,))
             session.clear()
@@ -536,7 +713,9 @@ def console(limit):
         view = request.args.get("view", "stats" if admin else "posts")
         if post:
             c.execute("begin immediate")
-            if not c.execute("select 1 from sessions where id=? and expires>?", (sid, utc())).fetchone():
+            if not c.execute(
+                "select 1 from sessions where id=? and expires>?", (sid, utc())
+            ).fetchone():
                 abort(403)
         pages = docs(c, True)
         p = pages.get(k)
@@ -573,10 +752,46 @@ def console(limit):
             abort(403)
         if post:
             try:
+                if op == "decision":
+                    a, b = f.get("src"), f.get("dst")
+                    mode = f.get("mode")
+                    live = growth.public(docs(c))
+                    require(
+                        admin
+                        and mode in ["yes", "no", "reset"]
+                        and (
+                            mode == "reset"
+                            or (
+                                a in live
+                                and b in live
+                                and a != b
+                                and live[a]["kind"] == "post"
+                            )
+                        )
+                    )
+                    c.execute("delete from decision where src=? and dst=?", (a, b))
+                    if mode != "reset":
+                        c.execute(
+                            "insert into decision values(?,?,?)",
+                            (a, b, int(mode == "yes")),
+                        )
+                    if a in live:
+                        if mode != "no":
+                            c.execute(
+                                "update pages set modified=? where k=?", (utc(), a)
+                            )
+                    c.execute(
+                        "insert into log values(?,?,?)",
+                        (utc(), login, "link " + mode + ": " + a + " " + b),
+                    )
+                    return redirect("/studio?view=seo&ok=1#suggest")
                 target = change(c, pages, p, k, f, admin, login, op)
-                c.execute("insert into log values(?,?,?)", (utc(), login, op + ": " + target))
+                c.execute(
+                    "insert into log values(?,?,?)", (utc(), login, op + ": " + target)
+                )
                 return redirect(
-                    "/studio?ok=1&" + ("view=seo" if op in ["link", "unlink"] else "edit=" + target)
+                    "/studio?ok=1&"
+                    + ("view=seo" if op in ["link", "unlink"] else "edit=" + target)
                 )
             except (Invalid, ValueError, sqlite3.IntegrityError) as e:
                 c.rollback()
@@ -618,11 +833,19 @@ def console(limit):
             if admin
             else []
         )
-        photos = shots + [r[0] for r in c.execute("select name from photos order by rowid desc")]
+        photos = shots + [
+            r[0] for r in c.execute("select name from photos order by rowid desc")
+        ]
         links = dict(c.execute("select * from links")) if admin else {}
-        logs = c.execute("select * from log order by rowid desc limit 80").fetchall() if admin else []
+        logs = (
+            c.execute("select * from log order by rowid desc limit 80").fetchall()
+            if admin
+            else []
+        )
         versions = (
-            c.execute("select rev,at from history where k=? order by rev desc limit 15", (k,)).fetchall()
+            c.execute(
+                "select rev,at from history where k=? order by rev desc limit 15", (k,)
+            ).fetchall()
             if admin and k
             else []
         )
@@ -647,7 +870,10 @@ def console(limit):
         for src1, dest in links.items():
             if dest not in pages or not 0 < pages[dest]["at"] <= utc():
                 flags.append((src1, "مقصد منتشر نشده"))
-        return render_template("studio.html", **locals(), sections=sections, stamp=utc(), site=site)
+        seo320 = growth.dashboard(c, docs(c)) if admin and view == "seo" else None
+        return render_template(
+            "studio.html", **locals(), sections=sections, stamp=utc(), site=site
+        )
 
 
 def change(c, pages, p, k, f, admin, login, op):
@@ -660,7 +886,9 @@ def change(c, pages, p, k, f, admin, login, op):
         if op == "unlink":
             c.execute("delete from links where src=?", (source,))
         else:
-            require(dst in pages and visible(pages[dst]) and 0 < pages[dst]["at"] <= utc())
+            require(
+                dst in pages and visible(pages[dst]) and 0 < pages[dst]["at"] <= utc()
+            )
             c.execute("insert or replace into links values(?,?)", (source, dst))
         return source
     require(p and op in ["save", "restore"])
@@ -673,7 +901,8 @@ def change(c, pages, p, k, f, admin, login, op):
     data = {a: b for a, b in p.items() if a not in ["key", "rev", "at", "modified"]}
     if op == "restore":
         row = c.execute(
-            "select doc from history where k=? and rev=?", (k, int(f.get("version", "0")))
+            "select doc from history where k=? and rev=?",
+            (k, int(f.get("version", "0"))),
         ).fetchone()
         require(row)
         data = json.loads(row[0])
@@ -691,10 +920,13 @@ def change(c, pages, p, k, f, admin, login, op):
             cta=44,
             secondary=44,
             contact=120,
+            owner=120,
         ).items():
             if key in f:
                 value = f[key].strip()
-                require(len(value) <= size and "\x00" not in value, key + " طولانی است.")
+                require(
+                    len(value) <= size and "\x00" not in value, key + " طولانی است."
+                )
                 data[key] = value
         require(data["title"] and data["desc"], "عنوان و توضیح لازم است.")
         if kind != "faq":
@@ -708,7 +940,9 @@ def change(c, pages, p, k, f, admin, login, op):
             if mode == "future":
                 a = (
                     jd.datetime.strptime(
-                        f.get("schedule", "").translate(str.maketrans("۰۱۲۳۴۵۶۷۸۹", "0123456789")),
+                        f.get("schedule", "").translate(
+                            str.maketrans("۰۱۲۳۴۵۶۷۸۹", "0123456789")
+                        ),
                         "%Y/%m/%d %H:%M",
                     )
                     .togregorian()
@@ -725,7 +959,10 @@ def change(c, pages, p, k, f, admin, login, op):
             k = "q" + secrets.token_hex(6) if k == "question" else k
         else:
             pic = f.get("pic", "")
-            require(pic in shots or c.execute("select 1 from photos where name=?", (pic,)).fetchone())
+            require(
+                pic in shots
+                or c.execute("select 1 from photos where name=?", (pic,)).fetchone()
+            )
             file = request.files.get("upload")
             if file and file.filename:
                 require(admin)
@@ -734,7 +971,9 @@ def change(c, pages, p, k, f, admin, login, op):
                     require(im.width * im.height <= 8000000)
                     im.thumbnail((1440, 1100))
                     out = io.BytesIO()
-                    ImageOps.exif_transpose(im).convert("RGB").save(out, "WEBP", quality=85)
+                    ImageOps.exif_transpose(im).convert("RGB").save(
+                        out, "WEBP", quality=85
+                    )
                     b = out.getvalue()
                 except Exception:
                     raise Invalid("تصویر معتبر تا ۸ مگاپیکسل و ۳ مگابایت انتخاب کنید.")
@@ -742,7 +981,10 @@ def change(c, pages, p, k, f, admin, login, op):
                 c.execute("insert or ignore into photos values(?,?)", (pic, b))
             data["pic"] = pic
         if kind == "post":
-            require(data["body"] and data["author"] and data["category"], "متن، نویسنده و دسته لازم است.")
+            require(
+                data["body"] and data["author"] and data["category"],
+                "متن، نویسنده و دسته لازم است.",
+            )
             for ref in data.get("refs", "").splitlines():
                 require(
                     re.fullmatch(r"https://[a-zA-Z0-9.-]+/[^\s]*", ref),
@@ -754,7 +996,9 @@ def change(c, pages, p, k, f, admin, login, op):
             require(len(set(order)) == len(order) and set(order) <= set(parts))
             data["order"] = sorted(order, key=lambda x: int(f.get("o" + x)))
             for a in ["action", "other"]:
-                require(f.get(a) in ["signup", "login", "demo", "features", "guide", "blog"])
+                require(
+                    f.get(a) in ["signup", "login", "demo", "features", "guide", "blog"]
+                )
                 data[a] = f[a]
             require(data["cta"] and data["secondary"])
             require(
@@ -763,13 +1007,18 @@ def change(c, pages, p, k, f, admin, login, op):
                 "ایمیل تماس معتبر نیست.",
             )
     if rev:
-        c.execute("insert into history select k,rev,doc,modified from pages where k=?", (old,))
+        c.execute(
+            "insert into history select k,rev,doc,modified from pages where k=?", (old,)
+        )
     if k != old:
         require(
-            k not in pages and not c.execute("select 1 from links where src=?", (k,)).fetchone(),
+            k not in pages
+            and not c.execute("select 1 from links where src=?", (k,)).fetchone(),
             "نشانی قبلاً استفاده شده است.",
         )
         if rev:
+            c.execute("update decision set src=? where src=?", (k, old))
+            c.execute("update decision set dst=? where dst=?", (k, old))
             c.execute("delete from pages where k=?", (old,))
             c.execute("update history set k=? where k=?", (k, old))
             c.execute("update links set dst=? where dst=?", (k, old))
@@ -777,5 +1026,8 @@ def change(c, pages, p, k, f, admin, login, op):
                 c.execute("insert into links values(?,?)", (old, k))
     if not admin and not rev:
         data["rank"] = len(pages)
-    c.execute("insert or replace into pages values(?,?,?,?,?)", (k, dump(data), at, t, rev + 1))
+    c.execute(
+        "insert or replace into pages values(?,?,?,?,?)",
+        (k, dump(data), at, t, rev + 1),
+    )
     return k
