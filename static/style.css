@@ -1,11 +1,13 @@
 @font-face {
   font-family: v;
-  src: url(Vazirmatn-Regular.ttf);
+  src: url(Regular.woff2);
+  font-display: swap;
 }
 @font-face {
   font-family: v;
   font-weight: 700;
-  src: url(Vazirmatn-Bold.ttf);
+  src: url(Bold.woff2);
+  font-display: swap;
 }
 :root {
   --ink: #1b1c1f;

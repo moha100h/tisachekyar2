@@ -898,6 +898,10 @@ if __name__ == "__main__":
             if task == "bot":
                 poll()
             else:
+                if task=='backup':
+                    import showcase
+                    try:showcase.purge()
+                    except OSError:log.warning('Trial cleanup delayed')
                 tick(task)
                 if task=="backup" and env("BOT_TOKEN"): drain()
                 time.sleep(30)

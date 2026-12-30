@@ -19,7 +19,9 @@ from werkzeug.security import (
 )
 from authlib.integrations.flask_client import OAuth
 
+import showcase
 app = Flask(__name__)
+showcase.mount(app)
 app.secret_key = secret
 base = env("BASE_URL", "").rstrip("/")
 app.config.update(
@@ -165,7 +167,7 @@ def security():
             if op=='all':c.execute('update users set ver=ver+1 where id=?',(uid,))
             if op=='end':c.execute('delete from sessions where uid=? and sid=?',(uid,f.get('target')))
         audit(uid,label);flash(label+' انجام شد.')
-        if op=='all':session.clear();return redirect('/login')
+        if op=='all':session.clear();session['signedout']=True;return redirect('/login')
         return redirect('/security')
     with db() as c:
         devices=c.execute('select * from sessions where uid=? and ver=? and seen>? order by seen desc',(uid,g.u['ver'],int(time.time())-cfg['idle']*60)).fetchall()
@@ -233,6 +235,16 @@ def credential(op):
     return login(u)
 @app.before_request
 def before():
+    if showcase.active():return showcase.enter(rate)
+    # Preserve routing errors, especially invalid Host, instead of redirecting to the same login URL.
+    if request.routing_exception is not None:
+        return None
+    if request.endpoint in {'public311','entry311','media311','social311','bot311','robots311','map311','pulse311','studio311'}:
+        g.u=None
+        return
+    if request.endpoint=='index' and session.pop('signedout',False):return redirect('/login')
+    if request.endpoint=='index' and not session.get('uid') and not request.args.get('page') and not any(x in request.args for x in ('q','person','status','project','kind','start','end','recipient')):
+        return landing311()
     if request.endpoint in ("static","sw"):
         return
     session.setdefault("csrf", token())
@@ -263,6 +275,22 @@ def before():
             rate('search:'+uid,120,60)
 
 
+problems={
+ 400:('درخواست معتبر نیست','صفحه را دوباره باز کنید. اگر فرم مدت زیادی باز بوده، اطلاعات آن را بررسی و دوباره ارسال کنید.'),
+ 401:('ورود دوباره لازم است','برای ادامه، وارد حساب خود شوید.'),
+ 403:('دسترسی به این بخش ندارید','این قابلیت ممکن است فقط در حساب شخصی یا با مجوز مدیر فعال باشد.'),
+ 404:('صفحه پیدا نشد','نشانی را بررسی کنید. ممکن است صفحه جابه‌جا شده باشد یا این مورد دیگر در دفتر شما نباشد.'),
+ 405:('این روش درخواست مجاز نیست','به صفحه اصلی برگردید و عملیات را از دکمه مربوط به آن انجام دهید.'),
+ 409:('اطلاعات تغییر کرده است','پیش از تلاش دوباره، آخرین وضعیت را در دفتر بررسی کنید.'),
+ 410:('این نشانی دیگر فعال نیست','برای یافتن مسیر جدید، راهنمای سامانه را ببینید.'),
+ 413:('حجم فایل بیش از حد مجاز است','فایل کوچک‌تری مطابق محدودیت درج‌شده در فرم انتخاب کنید.'),
+ 422:('اطلاعات قابل ثبت نیست','ورودی‌ها را بررسی کنید و دوباره تلاش کنید.'),
+ 429:('تعداد درخواست‌ها زیاد است','کمی صبر کنید و دوباره تلاش کنید.'),
+ 500:('خطایی در سامانه رخ داد','اگر در حال ثبت چک بودید، قبل از تکرار عملیات، دفتر را بررسی کنید.'),
+ 502:('پاسخی از سرویس دریافت نشد','چند لحظه دیگر دوباره تلاش کنید.'),
+ 503:('سرویس موقتاً در دسترس نیست','چند دقیقه دیگر دوباره امتحان کنید.'),
+ 504:('دریافت پاسخ طول کشید','قبل از تکرار عملیات، نتیجه را در دفتر بررسی کنید.')}
+
 @app.after_request
 def headers(r):
     r.headers.update(
@@ -282,6 +310,30 @@ def headers(r):
         r.headers['Cache-Control'] = 'public, max-age=604800' if request.path.endswith('.ttf') else 'public, max-age=0, must-revalidate'
     if r.mimetype == "application/pdf":
         r.headers["Content-Security-Policy"] = "frame-ancestors 'none'"
+    if r.status_code in problems and not (request.endpoint=='studio311' and r.status_code in (403,422,400,409) and b'/static/studio.css' in r.get_data()):
+        code=r.status_code
+        title,advice=problems[code]
+        if code==429 and r.headers.get('Retry-After','').isdigit():advice='پس از '+fa(r.headers['Retry-After'])+' ثانیه دوباره تلاش کنید.'
+        if not r.is_json and (r.mimetype=='text/html' or code in (413,429)):
+            if ajax() or request.endpoint=='pulse311' or request.accept_mimetypes.best=='application/json':
+                r.set_data(jsonify(error=title+'؛ '+advice,code=code).get_data());r.mimetype='application/json'
+            else:
+                r.set_data(render_template('missing.html',code=code,title=title,advice=advice,demo=showcase.active(),admin=request.path.startswith('/studio')));r.mimetype='text/html'
+        r.headers['X-Robots-Tag']='noindex, nofollow, noarchive'
+    if not getattr(g,'pub',False) or r.status_code!=200:
+        if request.endpoint not in ('static','media311','social311','robots311','map311'):r.headers['X-Robots-Tag']='noindex, nofollow, noarchive'
+    if getattr(g,'pub',False) and r.status_code==200:
+        r.vary.add('Cookie')
+        r.vary.add('Accept-Encoding')
+        if request.endpoint!='index' and not request.cookies:r.headers['Cache-Control']='public, max-age=0, must-revalidate'
+        if request.method=='GET' and request.accept_encodings['gzip'] and len(r.get_data())>1500:
+            import gzip
+            r.set_data(gzip.compress(r.get_data(),compresslevel=4,mtime=0));r.headers['Content-Encoding']='gzip'
+        r.add_etag();r.make_conditional(request)
+    if request.endpoint in ('social311','media311') and r.status_code==200:r.headers['Cache-Control']='public, max-age=86400'
+    if request.endpoint=='static' and r.status_code in (200,304) and request.args.get('v') in ('313','314','315') and request.path.endswith(('.js','.css')):
+        r.headers['Cache-Control']='public, max-age=31536000, immutable'
+    if request.endpoint=='static' and r.status_code in (200,304) and request.path.endswith(('.woff2','.webp')):r.headers['Cache-Control']='public,max-age=604800'
     return r
 
 
@@ -370,10 +422,11 @@ def existing_account():
     return redirect('/login')
 
 
-@app.route("/<mode>", methods=["GET", "POST"])
+@app.route("/<any(login,signup,forgot,verify):mode>", methods=["GET", "POST"])
 def auth(mode):
     if mode not in ["login", "signup", "forgot", "verify"]:
         abort(404)
+    session.pop("signedout",None)
     if g.u:
         return redirect("/")
     if mode == "verify" and "pending" not in session:
@@ -424,6 +477,7 @@ def auth(mode):
         if not valid:
             flash("کد اشتباه یا منقضی است؛ در صورت نیاز کد تازه بگیرید.")
             return redirect("/verify")
+        if purpose=="signup":studio.stat("تأیید ایمیل")
         session.clear()
         flash("رمز ثبت شد. اکنون وارد شوید.")
         return redirect("/login")
@@ -463,6 +517,7 @@ def auth(mode):
             sendmail(email, code, mode)
         except Exception:
             raise ValueError("ارسال ایمیل انجام نشد؛ تنظیمات SMTP را بررسی کنید.")
+    if mode=="signup":studio.stat("شروع ثبت‌نام")
     return redirect("/verify")
 
 
@@ -510,6 +565,7 @@ def callback():
             )
             u = one(c, "select * from users where sub=?", sub)
             c.execute("insert into onboarding values(?)", (u["id"],))
+            studio.stat("عضویت گوگل")
     return login(u)
 
 
@@ -595,7 +651,8 @@ def index():
         return render_template("directory.html", page=page, groups=groups, key=key)
     if page not in ("ledger", "reports"):
         abort(404)
-    rs,count,totals,n,pages = rows(uid,f,request.args.get("n",1,type=int))
+    g.filters313=[]
+    rs,count,totals,n,pages = rows(uid,f,request.args.get("n",1,type=int),filter_names=g.filters313)
     return render_template(
         "ledger.html",
         page=page,
@@ -652,6 +709,7 @@ def edit(cid):
             saved=save(uid,request.form,cid,pic,extra=[x.read() for x in request.files.getlist('extra') if x],drop=request.form.getlist('drop'),conn=con,warnings=warn)
             verify_review(uid,warn,request.form.get('ack'),dict(data={k:v for k,v in request.form.items() if k!='ack'},pic=digest(pic or b'')))
             clean(con)
+        if not cid and not showcase.active():studio.stat('اولین ثبت تکی وب',uid)
         audit(g.u['id'],'ویرایش چک' if cid else 'ثبت چک',saved)
         return {"id": saved} if ajax() else redirect("/check/" + saved)
     with db(g.u["id"]) as c:
@@ -745,6 +803,7 @@ def tour_done():
 
 _identity = (0, None)
 def bot_name():
+    if showcase.active():return None
     global _identity
     if _identity[0] > time.monotonic():
         return _identity[1]
@@ -901,6 +960,7 @@ def attached(cid):
 
 
 def saved_filters():
+    if hasattr(g,"filters313"):return g.filters313
     with db(g.u['id']) as c:return list(c.execute('select * from filters order by name'))
 
 
@@ -964,7 +1024,7 @@ def excel():
     from openpyxl import Workbook
     from openpyxl.styles import Font,PatternFill,Alignment
     from openpyxl.utils import get_column_letter
-    wb=Workbook();ws=wb.active;ws.title='چک‌یار تیسا';ws.sheet_view.rightToLeft=True;ws.freeze_panes='A2'
+    wb=Workbook();ws=wb.active;ws.title='نمونه غیرمالی تیسا' if showcase.active() else 'چک‌یار تیسا';ws.sheet_view.rightToLeft=True;ws.freeze_panes='A2'
     for i,label in enumerate(columns.values(),1):
         cell=ws.cell(1,i,label);cell.font=Font(name='Vazirmatn',bold=True,color='FFD78A');cell.fill=PatternFill('solid',fgColor='191A1E');ws.column_dimensions[get_column_letter(i)].width=24
     ws.row_dimensions[1].height=32
@@ -974,7 +1034,7 @@ def excel():
             if key=='amount' and v<10**15:cell.value=v;cell.number_format='#,##0'
             else:cell.value=str(labels.get(v,v) if key=='status' else v);cell.data_type='s';cell.number_format='@'
     ws.auto_filter.ref=ws.dimensions;out=io.BytesIO();wb.save(out);out.seek(0);audit(g.u['id'],'دریافت اکسل')
-    return send_file(out,as_attachment=True,download_name='Tisa.xlsx')
+    return send_file(out,as_attachment=True,download_name='Tisa-SAMPLE.xlsx' if showcase.active() else 'Tisa.xlsx')
 
 
 def read_sheet(file):
@@ -1004,6 +1064,7 @@ def batch():
         try:records=read_sheet(request.files['excel'].stream)
         except Exception:raise ValueError('از الگوی تیسا بدون فرمول استفاده کنید. صیادی و اعداد طولانی را متن قرار دهید.')
     else:records=json.loads(request.form.get('items','[]'))
+    if showcase.active() and isinstance(records,list) and len(records)>10:raise ValueError('حداکثر ۱۰ ردیف در هر ثبت آزمایشی')
     if not isinstance(records,list) or not 1<=len(records)<=500:raise ValueError('بین یک تا ۵۰۰ چک وارد کنید.')
     key=request.form.get('key','')
     if not re.fullmatch('[a-f0-9]{32}',key):abort(400)
@@ -1087,7 +1148,7 @@ def swap(cid):
         file=request.files.get('img'+n)
         items.append(({k:f.get(k+n,'') for k in ['num','sayad','amount','issued','due','person','medium','owner','phone','note','project']},file.read() if file else None))
     exchange(uid,cid,f.get('rev'),f.get('reason',''),items,f.get('ack'))
-    return {'url':'/exchanges/'+cid}
+    return {'url':('/demo' if showcase.active() else '')+'/exchanges/'+cid}
 
 @app.get('/exchanges')
 @app.get('/exchanges/<cid>')
@@ -1154,3 +1215,6 @@ def renew(cid):
     if request.method=='GET':return render_template('renew.html',r=r)
     extend_due(uid,cid,request.form)
     audit(uid,'تمدید سررسید',cid);return dict(id=cid,msg='موعد جدید ثبت شد.')
+
+import studio
+landing311=studio.bind(app,bot_name,rate)

@@ -1,4 +1,6 @@
 import zlib, pyzipper
+from contextvars import ContextVar
+trial_dir=ContextVar("trial_dir", default=None)
 from contextlib import nullcontext
 import os, sqlite3, uuid, json, hashlib, hmac, zipfile, io, time, re
 from pathlib import Path
@@ -98,7 +100,7 @@ class Exact:
 def db(uid=None):
     if uid is not None and not re.fullmatch("[a-f0-9]{32}", uid):
         raise ValueError("شناسه نامعتبر")
-    c = sqlite3.connect(home / ((uid or "accounts") + ".db"), timeout=20)
+    c = sqlite3.connect((trial_dir.get() or home) / ((uid or "accounts") + ".db"), timeout=20)
     c.row_factory = sqlite3.Row
     c.execute("pragma foreign_keys=on")
     c.execute("pragma journal_mode=wal")
@@ -390,7 +392,7 @@ def quota(key,n,period):
     return 0
 
 
-def rows(uid, f, page=None, size=40):
+def rows(uid, f, page=None, size=40, filter_names=None):
     q = "select * from checks where 1"
     if f.get("star"): q+=" and id in (select cid from stars)"
     p = []
@@ -427,6 +429,7 @@ def rows(uid, f, page=None, size=40):
         }.get(f.get("sort"), "due")
         if page is not None:
             c.execute('begin')
+            if filter_names is not None:filter_names.extend(c.execute('select * from filters order by name'))
             if term:
                 # Reuse hits for the exact totals and the page, in one read snapshot.
                 c.execute('create temp table hits as select cid from lookup where instr(value,?)>0',(term,))
@@ -504,7 +507,7 @@ def invoice_document(rs,brand,receipt=None,trails=(),reasons=False):
     template=tpl.get_template('bill.html')
     printed=stamp()
     def render(probe,top,bottom):
-        html=template.render(trails=trails,reasons=reasons,rs=rs,brand=brand,receipt=receipt,printed=printed,
+        html=template.render(trial=bool(trial_dir.get()),trails=trails,reasons=reasons,rs=rs,brand=brand,receipt=receipt,printed=printed,
                              probe=probe,top=top,bottom=bottom,**helpers)
         return HTML(string=html,base_url=str(root)+'/').render()
     bands=render(True,0,0).pages[0]._page_box.children[0].children[0].children
@@ -514,7 +517,7 @@ def invoice_document(rs,brand,receipt=None,trails=(),reasons=False):
 
 
 def archives(uid):
-    return sorted(home.glob(uid + "-*.zip"), reverse=True)
+    return sorted((trial_dir.get() or home).glob(uid + "-*.zip"), reverse=True)
 
 
 def zip_enabled(uid):
