@@ -1,0 +1,1 @@
+<section class="panel logs recent35"><h2>{{icon('history')}} ۱۰ فعالیت اخیر</h2>{% for e in events %}<article><span>{{fa(loop.index)}}</span><div><b>{{e.action}}</b><small dir="ltr">{{fa(e.ts)}}</small>{% if e.info and e.info|length!=32 %}<small dir="auto">{{e.info}}</small>{% endif %}</div></article>{% else %}هنوز رویدادی ثبت نشده است.{% endfor %}</section>

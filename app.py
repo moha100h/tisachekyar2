@@ -169,7 +169,7 @@ def security():
         return redirect('/security')
     with db() as c:
         devices=c.execute('select * from sessions where uid=? and ver=? and seen>? order by seen desc',(uid,g.u['ver'],int(time.time())-cfg['idle']*60)).fetchall()
-        events=c.execute('select * from events where uid=? order by rowid desc limit 60',(uid,)).fetchall()
+        events=c.execute('select * from events where uid=? order by rowid desc limit 10',(uid,)).fetchall()
         count=one(c,'select count(*) from passkeys where uid=?',uid)[0]
     return render_template('security.html',page='security',devices=devices,events=events,cfg=cfg,count=count)
 
@@ -379,7 +379,7 @@ def auth(mode):
     if mode == "verify" and "pending" not in session:
         return redirect("/signup")
     if request.method == "GET":
-        return render_template("auth.html", mode=mode)
+        return render_template("auth.html", mode=mode, wait=max(0, session.get('mail_until',0)-int(time.time())))
     f = request.form
     rate("ip" + request.headers.get("X-Real-IP", request.remote_addr or ""), 40, 600)
     if mode == "verify":
@@ -437,9 +437,14 @@ def auth(mode):
         raise ValueError("ایمیل یا رمز عبور درست نیست.")
     if mode == 'signup' and u:
         return existing_account()
+    gap=quota('mail-gap:'+mode+':'+email,1,120)
+    if gap:
+        session.update(pending=[email,mode],mail_until=int(time.time())+gap)
+        flash('برای ارسال مجدد تا پایان شمارش صبر کنید.')
+        return render_template('auth.html',mode='verify',wait=gap),429,{'Retry-After':str(gap)}
     rate("otp" + email, 4, 900)
     rate('mail-ip:'+request.headers.get('X-Real-IP',request.remote_addr or ''),12,900)
-    rate('mail-gap:'+mode+':'+email,1,45)
+    session['mail_until']=int(time.time())+120
     session["pending"] = [email, mode]
     if bool(u) == (mode == "forgot"):
         code = f"{secrets.randbelow(1000000):06d}"
@@ -705,10 +710,26 @@ def image(cid):
     )
 
 
-@app.get("/invoice/pdf")
+@app.route('/invoice/pdf',methods=['GET','POST'])
 def bill():
+    uid=g.u['id']
+    if request.method=='POST':
+        items=request.form.getlist('selected')
+        if not 1<=len(items)<=500:abort(400)
+        selected={}
+        for pair in items:
+            if not re.fullmatch('[a-f0-9]{32}:[a-f0-9]{32}',pair):abort(400)
+            cid,rev=pair.split(':')
+            if cid in selected and selected[cid]!=rev:abort(409)
+            selected[cid]=rev
+        with db(uid) as c:
+            found={r['id']:r for r in c.execute('select * from checks where id in ('+','.join('?'*len(selected))+')',tuple(selected))}
+        if any(k not in found or found[k]['rev']!=v for k,v in selected.items()):
+            return 'یک یا چند چک تغییر کرده یا در دسترس نیست؛ فهرست را تازه و دوباره انتخاب کنید.',409
+        records=[found[k] for k in selected]
+    else:records=rows(uid,request.args)
     return send_file(
-        io.BytesIO(pdf(rows(g.u["id"], request.args),g.u["id"])),
+        io.BytesIO(pdf(records,uid)),
         download_name="Tisa.pdf",
         as_attachment="download" in request.args,
         mimetype="application/pdf",
@@ -793,7 +814,8 @@ def settings():
     code = session.pop("tg_code", "")
     if g.u["chat"] or not g.u["pair"] or g.u["expiry"] <= time.time() or digest(code.encode()) != g.u["pair"]:
         code = ""
-    return render_template("settings.html", files=files, zip_enabled=zip_enabled(uid), page="settings", handle=bot_name(), code=code, daily=daily_pref(uid))
+    with db() as c:events=c.execute('select * from events where uid=? order by rowid desc limit 10',(uid,)).fetchall()
+    return render_template("settings.html",events=events, files=files, zip_enabled=zip_enabled(uid), page="settings", handle=bot_name(), code=code, daily=daily_pref(uid))
 
 
 @app.post('/daily')
@@ -1130,13 +1152,5 @@ def renew(cid):
     uid=g.u['id'];r=dict(find(cid))
     if r['status'] not in (statuses[0],statuses[2]):raise ValueError('فقط چک در انتظار وصول یا برگشتی قابل تمدید است.')
     if request.method=='GET':return render_template('renew.html',r=r)
-    f=request.form;due=date(f.get('due',''));reason=f.get('reason','').strip()
-    if not reason or len(reason)>450:raise ValueError('دلیل تمدید را در حداکثر ۴۵۰ نویسه بنویسید.')
-    if due<=r['due'] or due<today():raise ValueError('موعد باید بعد از سررسید قبلی و حداقل امروز باشد. دلیل تمدید ضروری است.')
-    if f.get('rev')!=r['rev']:raise ValueError('چک تغییر کرده است. دوباره باز کنید.')
-    r.update(rev=f['rev'],status=statuses[0],due=due,reason='تمدید • '+reason)
-    for a in r['alerts'].split(','):r['a'+a]=1
-    warn=[]
-    with db(uid) as c:
-        c.execute('begin immediate');save(uid,r,cid,conn=c,warnings=warn);verify_review(uid,warn,f.get('ack'),r)
+    extend_due(uid,cid,request.form)
     audit(uid,'تمدید سررسید',cid);return dict(id=cid,msg='موعد جدید ثبت شد.')
