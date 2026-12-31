@@ -71,8 +71,22 @@ document.addEventListener('click',async e=>{
  }catch(e){if(e.name!=='AbortError')feedback(e.name==='NotAllowedError'?'مجوز داده نشد یا زمان عملیات تمام شد.':e.message)}finally{b.disabled=false}
 });
 if($('#batch')){
- function add(){let row=$('#batchRow').content.firstElementChild.cloneNode(true);let last=$('#items').lastElementChild;if(last)for(let x of $$('[data-k]',row))if(!['num','sayad'].includes(x.dataset.k))x.value=$(`[data-k=${x.dataset.k}]`,last).value;$('[data-remove-row]',row).onclick=()=>{if($$('.batchRow').length>1)row.remove()};$('#items').append(row)}add();$('#addRow').onclick=add;
- for(let f of [$('#batch'),$('#import26')])f.addEventListener('submit',async e=>{e.preventDefault();e.stopPropagation();if(busy||!confirm('همه ردیف‌ها ثبت شوند؟'))return;busy=true;try{let fd=new FormData(f);if(f.id==='batch')fd.set('items',JSON.stringify($$('.batchRow').map(r=>Object.fromEntries($$('[data-k]',r).map(x=>[x.dataset.k,x.value])))));const data=await post('/batch',fd);if(data.ok)location.assign(mount312+'/?page=ledger&sort=latest')}catch(err){message(err.message)}finally{busy=false}})
+ const group=$('#items'),rows=()=>[...group.children];
+ function sum(){let n=0n,valid=true;for(const el of $$('[data-k=amount]',group)){let v=clean(el.value);if(!/^\d{1,18}$/.test(v)||BigInt(v)<=0n)valid=false;else n+=BigInt(v)}
+ $('#rows322').textContent=group.children.length.toLocaleString('fa-IR')+' چک • جمع اسمی';$('#total322').textContent=valid?n.toLocaleString('fa-IR')+' ریال':'مبلغ‌ها را کامل کنید'}
+ function refresh(){rows().forEach((r,i)=>{$('legend',r).textContent='چک '+(i+1).toLocaleString('fa-IR');$('[data-remove-row]',r).hidden=group.children.length===1});sum()}
+ group.oninput=e=>{if(e.target.dataset.k==='amount')sum()};
+ function add(){if(group.children.length>=500)return message('حداکثر ۵۰۰ ردیف');let row=$('#batchRow').content.firstElementChild.cloneNode(true);let last=group.lastElementChild;
+ if(last)for(let x of $$('[data-k]',row))if(!['num','sayad'].includes(x.dataset.k))x.value=$(`[data-k=${x.dataset.k}]`,last).value;
+ const file=$('[type=file]',row),img=$('img',row),reset=$('[data-clear]',row);let url;
+ function clear(){if(url)URL.revokeObjectURL(url);url=null;if(file){file.value='';img.removeAttribute('src');img.hidden=reset.hidden=true;file.nextElementSibling.textContent='تا ۱۲ مگابایت • JPG، PNG یا WebP'}}
+ if(file){reset.onclick=clear;file.onchange=()=>{const f=file.files[0];if(!f)return clear();if(f.size>12582912||!f.size){clear();return message('تصویر معتبر تا ۱۲ مگابایت انتخاب کنید')}if(url)URL.revokeObjectURL(url);url=URL.createObjectURL(f);img.src=url;img.hidden=reset.hidden=false;file.nextElementSibling.textContent=f.name}}
+ $('[data-remove-row]',row).onclick=()=>{if(group.children.length>1&&confirm('این ردیف حذف شود؟')){clear();row.remove();refresh()}};group.append(row);refresh();if(last)$('[data-k=num]',row).focus()}
+ add();$('#addRow').onclick=add;
+ for(let f of [$('#batch'),$('#import26')])f.addEventListener('submit',async e=>{e.preventDefault();e.stopPropagation();if(busy)return;let fd=new FormData(f),bytes=0;
+ if(f.id==='batch'){let items=rows().map((r,i)=>{let file=$('[type=file]',r)?.files[0];if(file){bytes+=file.size;fd.set('pic'+(i+1),file)}return Object.fromEntries($$('[data-k]',r).map(x=>[x.dataset.k,x.value]))});if(bytes>72*1024**2)return message('جمع تصاویر بیشتر از ۷۲ مگابایت است.');fd.set('items',JSON.stringify(items))}
+ if(!confirm('همه ردیف‌ها ثبت شوند؟'))return;busy=true;const btn=e.submitter||$('button:not([type])',f),label=btn.textContent;btn.textContent='در حال ثبت…';f.inert=true;
+ try{const data=await post('/batch',fd);if(data.ok){location.assign(mount312+'/?page=ledger&sort=latest');return}}catch(err){message(err.message)}finally{busy=false;f.inert=false;btn.textContent=label}})
 }
 let install;
 window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();install=e});

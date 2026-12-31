@@ -25,7 +25,7 @@ fi
 units=(tisa tisa@alerts tisa@backup)
 if systemctl is-active --quiet tisa@bot; then units+=(tisa@bot); elif systemctl is-enabled --quiet tisa@bot; then fail 'Enabled bot is not running. Check it first.'; fi
 for unit in nginx "${units[@]}"; do systemctl is-active --quiet "$unit" || fail "Service not running: $unit"; done
-if [[ -f $appdir/.release ]] && [[ $(cat "$appdir/.release") == "$hash" ]]; then echo 'Already up to date: 3.2.0'; exit 0; fi
+if [[ -f $appdir/.release ]] && [[ $(cat "$appdir/.release") == "$hash" ]]; then echo 'Already up to date: 3.2.3'; exit 0; fi
 umask 077
 install -d -m 700 "$vault"
 stamp=$(date -u +%Y%m%dT%H%M%SZ)-$$
@@ -97,5 +97,5 @@ done
 for unit in nginx "${units[@]}"; do systemctl is-active --quiet "$unit" || fail "Service check failed: $unit"; done
 committed=1
 rm -rf -- "$old"
-echo "TISA CHECKYAR 3.2.0 OK: $url"
+echo "TISA CHECKYAR 3.2.3 OK: $url"
 echo "Private offline backup: $snap/full.tar"

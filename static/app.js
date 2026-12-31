@@ -231,7 +231,7 @@ async function refresh(url = location.href, partial = false) {
 document.addEventListener("input", (e) => {
   let el = e.target;
   if (el.closest("[data-save]")) dirty = true;
-  if (/^amount[0-9]*$/.test(el.name) && el.type==="text") format(el);
+  if ((/^amount[0-9]*$/.test(el.name)||el.dataset.k==="amount") && el.type==="text") format(el);
   if (el.id === "lookup") {
     let count = 0;
     for (let row of $$(".directory")) {
@@ -257,7 +257,7 @@ document.addEventListener("change", (e) => {
   let el = e.target;
   if (el.closest("[data-save]") && el.name === "status") toggle(el.form);
   if (el.closest("#filters") && el.tagName === "SELECT") filter();
-  if (el.type === "file") {
+  if (el.type === "file" && !el.closest("#batch")) {
     const file = el.files[0];
     el.nextElementSibling.textContent = file?.name || "فایلی انتخاب نشده";
     if (el.name === "image" && file) {
@@ -347,7 +347,9 @@ document.addEventListener("submit", async (e) => {
   clearTimeout(delay);
   controller?.abort();
   try {
-    const res = await checked(f.action, { method: "POST", body: validate(f) });
+    const payload=validate(f);
+
+    const res = await checked(f.action, { method: "POST", body: payload });
     if (backup) {
       const blob = await res.blob();
       if (!blob.type.includes("zip"))
