@@ -176,7 +176,7 @@ def enter(rate):
         if request.headers.get("DNT") != "1":
             import studio
 
-            studio.stat("/demo")
+            studio.stat("/demo");studio.track("demo")
     g.u = dict(c.user(uid), idle_minutes=0)
     if post:
         request.max_content_length = 256 * 1024

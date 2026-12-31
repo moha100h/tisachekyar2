@@ -99,6 +99,8 @@ def init():
             )
 
         growth.migrate(c, rows, utc())
+        growth.upgrade(c,rows,utc())
+        if not growth.pref(c,"started"):growth.save(c,"started",day())
 
 
 init()
@@ -215,65 +217,73 @@ def getimage(c, name):
     return r[0]
 
 
+@lru_cache(maxsize=10)
+def read_shot(pic):
+    return (root/'static'/('show-'+pic+'.webp')).read_bytes()
+
 def cover(k, p):
-    with conn() as c:
-        pic = p["pic"]
-        b = (
-            getimage(c, pic)
-            if pic.startswith("img-")
-            else (root / "static" / ("show-" + pic + ".webp")).read_bytes()
-        )
-    return makecover(p["title"], b)
+    pic=p['pic']
+    if pic.startswith('img-'):
+        with conn() as c:b=getimage(c,pic)
+    else:b=read_shot(pic)
+    return makecover(p['title'],b,'ابزار رایگان' if k.startswith('tools/') else ('دانشنامه چک' if p.get('lesson') else ('مجله تیسا' if p['kind']=='post' else 'مدیریت و یادآوری چک')))
 
 
-@lru_cache(maxsize=20)
-def makecover(title, b):
-    bg = Image.new("RGB", (1200, 630), "#191a1c")
-    draw = ImageDraw.Draw(bg)
-    font = lambda s: ImageFont.truetype(str(root / "static/Vazirmatn-Bold.ttf"), s)
-
-    def text(y, t, size, col):
-        f = font(size)
-        draw.text((1130 - draw.textlength(t, font=f), y), t, font=f, fill=col)
-
-    text(90, brand, 40, "#fac667")
-    line = ""
-    y = 196
-    for word in title.split():
-        if draw.textlength(line + " " + word, font=font(40)) > 490:
-            text(y, line, 40, "white")
-            line = ""
-            y += 68
-        line = (line + " " + word).strip()
-        if y > 420:
-            break
-    text(y, line[:24], 40, "white")
-    text(505, urlsplit(site).hostname, 28, "#fac667")
-    im = Image.open(io.BytesIO(b))
-    im.thumbnail((550, 430))
-    bg.paste(im, (44, (630 - im.height) // 2))
-    out = io.BytesIO()
-    bg.save(out, "JPEG", quality=88)
-    return out.getvalue()
-
-
-from functools import lru_cache
+@lru_cache(maxsize=48)
+def makecover(title, b, tag):
+    bg=Image.new('RGB',(1200,630),'#171a20')
+    d=ImageDraw.Draw(bg); gold='#f5c46f'
+    def font(size):return ImageFont.truetype(str(root/'static/Vazirmatn-Bold.ttf'),size)
+    def right(text,y,size,color):d.text((1136,y),text,font=font(size),anchor='rt',fill=color)
+    d.rounded_rectangle((55,54,525,572),radius=35,fill='#262b33')
+    d.rounded_rectangle((76,104,506,534),radius=20,fill='#e9b95e')
+    snap=Image.open(io.BytesIO(b)).convert('RGB');snap.thumbnail((410,398),Image.Resampling.LANCZOS)
+    bg.paste(snap,(291-snap.width//2,319-snap.height//2))
+    logo=Image.open(root/'static/icon192.png').convert('RGBA').resize((64,64))
+    bg.paste(logo,(1072,52),logo)
+    d.text((1049,66),brand,font=font(36),anchor='rt',fill='white')
+    d.text((70,75),'T I S A   /   C H E C K Y A R',font=font(18),anchor='lt',fill=gold)
+    right(tag,172,26,gold)
+    for size in range(52,23,-2):
+        lines=[''];f=font(size)
+        for word in title.split():
+            test=(lines[-1]+' '+word).strip()
+            if d.textlength(test,font=f)>562 and lines[-1]:lines.append(word)
+            else:lines[-1]=test
+        if len(lines)*(size+20)<=260 and all(d.textlength(l,font=f)<=562 for l in lines):break
+    for i,line in enumerate(lines[:5]):
+        while d.textlength(line,font=f)>562:line=line[:-2]+'…'
+        right(line,233+i*(size+20),size,'white')
+    d.line((580,512,1136,512),fill='#464951',width=2)
+    right(urlsplit(site).hostname,541,26,gold)
+    out=io.BytesIO();bg.save(out,'JPEG',quality=87,optimize=True);return out.getvalue()
 
 
 # Only session-independent HTML. Previews and redirects never enter this cache.
-@lru_cache(maxsize=96)
+@lru_cache(maxsize=160)
 def published(k, version, last_publication, local_day):
     return render_page(k, False)
+
+
+# Reuse read-only handles within a worker thread, never across forks or DB replacements.
+from threading import local
+_reader=local()
+def version_row(key):
+    filename=folder/'publication.sqlite'
+    st=filename.stat()
+    identity=(os.getpid(),st.st_dev,st.st_ino)
+    if getattr(_reader,'identity',None)!=identity:
+        if hasattr(_reader,'db'):_reader.db.close()
+        _reader.db=sqlite3.connect(filename.as_uri()+'?mode=ro',uri=True,timeout=2,isolation_level=None)
+        _reader.identity=identity
+    now=utc()
+    return _reader.db.execute("select v,(select max(at) from pages where at<=?) from render_version where id=1 and exists(select 1 from pages where k=? and at>0 and at<=?)",(now,key,now)).fetchone()
 
 
 def public(k, preview=False):
     if preview or k == "demo":
         return render_page(k, preview)
-    with conn() as c:
-        key = c.execute(
-            "select v,(select max(at) from pages where at<=?) from render_version where id=1 and exists(select 1 from pages where k=? and at>0 and at<=?)",
-            (utc(), k, utc()),
-        ).fetchone()
+    key=version_row(k)
     if not key:
         return render_page(k, False)
     g.pub = True
@@ -288,6 +298,7 @@ def render_page(k, preview=False):
         if preview:
             items[k] = docs(c, True).get(k)
         picks = growth.targets(c, k, items)
+        related, shortcuts=growth.next_reads(c,k,items,picks)
         p = items.get(k)
         if not p:
             dest = c.execute("select dst from links where src=?", (k,)).fetchone()
@@ -299,7 +310,7 @@ def render_page(k, preview=False):
     if not preview:
         g.pub = visible(p)
     url = site + path(k)
-    pic = site + "/social/" + k + ".jpg?v=" + str(p["rev"])
+    pic = site + "/social/" + k + ".jpg?v=40-" + str(p["rev"])
     posts = sorted(
         [v for v in items.values() if v["kind"] == "post"],
         key=lambda v: (-v["at"], v["rank"]),
@@ -310,6 +321,7 @@ def render_page(k, preview=False):
     )
     org = {
         "@type": "Organization",
+        "@id":site+"/#publisher", "alternateName":"TISA CHECKYAR",
         "name": brand,
         "url": site + "/",
         "logo": site + "/static/icon512.png",
@@ -353,7 +365,7 @@ def render_page(k, preview=False):
                     "url": url,
                     "operatingSystem": "Web",
                     "applicationCategory": "FinanceApplication",
-                    "description": intro,
+                    "description": intro,"@id":site+"/#app","publisher":{"@id":site+"/#publisher"},"inLanguage":"fa-IR","alternateName":"TISA CHECKYAR","featureList":["هشدار سررسید در تلگرام","چاپ گزارش فارسی","ثبت و تعویض چک","تقویم شمسی"],
                 },
             ]
         )
@@ -409,7 +421,7 @@ def render_page(k, preview=False):
             ["tools"]
             if k.startswith("tools/")
             else (
-                ["blog"]
+                ["academy"] if p.get("lesson") else ["blog"]
                 if k.startswith("learn/")
                 else {"post": ["blog"], "job": ["industries"]}.get(p["kind"], [])
             )
@@ -431,9 +443,9 @@ def render_page(k, preview=False):
                 ],
             }
         )
-    related = sorted(
-        [v for v in posts if v != p], key=lambda v: v["category"] != p["category"]
-    )
+    lessons=[x for x in posts if x.get('lesson')]
+    if k=='academy':
+        schema.append({'@type':'ItemList','itemListElement':[{'@type':'ListItem','position':i+1,'url':site+path(a['key']),'name':a['title']} for i,a in enumerate(lessons)]})
     return render_template(
         "public.html",
         **locals(),
@@ -474,10 +486,12 @@ def bind(app, bot, limit):
     @app.get("/social/<path:k>.jpg")
     def social311(k):
         with conn() as c:
-            p = docs(c).get(k)
-        if not p or not visible(p):
-            abort(404)
-        return Response(cover(k, p), mimetype="image/jpeg")
+            row=c.execute('select doc,rev from pages where k=? and at between 1 and ?',(k,utc())).fetchone()
+        if not row:abort(404)
+        p=dict(json.loads(row[0]),key=k)
+        if not visible(p):abort(404)
+        r=Response(cover(k,p),mimetype="image/jpeg")
+        r.add_etag();return r.make_conditional(request)
 
     @app.get("/open-telegram")
     def bot311():
@@ -491,15 +505,24 @@ def bind(app, bot, limit):
     def key320():
         return Response(index_key, mimetype="text/plain")
 
+    def feed_version():
+        return version_row('home')
+
     @app.get("/llms.txt")
     def guide320():
+        return Response(text_feed(feed_version()),mimetype='text/plain')
+
+    @lru_cache(maxsize=2)
+    def text_feed(version):
         with conn() as c:
             pages = growth.public(docs(c))
         lines = [
             "# چک‌یار تیسا",
             "> دفتر آنلاین مدیریت و یادآوری چک؛ نه بانک یا مرجع استعلام.",
             "",
-            "## صفحات عمومی",
+            "- نام انگلیسی: TISA CHECKYAR؛ زبان فارسی؛ قابل استفاده از مرورگر.",
+            "- ثبت در دفتر شخصی، گزارش و هشدار تلگرام؛ بدون ثبت یا استعلام رسمی بانکی.",
+            "- دانشنامه: "+site+"/academy", "- امکانات: "+site+"/features", "## صفحات عمومی",
         ]
         for s, x in pages.items():
             clean = lambda t: re.sub(r"[\[\]<>\r\n]", " ", t)
@@ -512,7 +535,7 @@ def bind(app, bot, limit):
                 + "): "
                 + clean(x["desc"])
             )
-        return Response("\n".join(lines) + "\n", mimetype="text/plain")
+        return "\n".join(lines)+"\n"
 
     @app.get("/robots.txt")
     def robots311():
@@ -523,6 +546,10 @@ def bind(app, bot, limit):
 
     @app.get("/sitemap.xml")
     def map311():
+        return Response(xml_feed(feed_version()),mimetype='application/xml')
+
+    @lru_cache(maxsize=2)
+    def xml_feed(version):
         with conn() as c:
             pages = docs(c)
 
@@ -531,7 +558,7 @@ def bind(app, bot, limit):
             for s, v in pages.items():
                 if (
                     (k == "home" and v["kind"] in ["post", "faq", "job"])
-                    or (k == "blog" and v["kind"] == "post")
+                    or (k in ("blog","academy") and v["kind"] == "post")
                     or (k == "faq" and v["kind"] == "faq")
                     or (k == "tools" and s.startswith("tools/"))
                     or (k.startswith("learn/") and v.get("hub") == k[6:])
@@ -549,11 +576,10 @@ def bind(app, bot, limit):
             for k, p in pages.items()
             if visible(p)
         )
-        return Response(
+        return (
             '<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
             + xml
-            + "</urlset>",
-            mimetype="application/xml",
+            + "</urlset>"
         )
 
     @app.post("/pulse")
@@ -565,15 +591,14 @@ def bind(app, bot, limit):
         ):
             abort(403)
         data = request.get_json(silent=True)
-        if request.headers.get("DNT") == "1":
+        if silent():
             return "", 204
         if type(data) != dict or not isinstance(data.get("page"), str):
             abort(400)
         k = data["page"]
         source = data.get("source")
-        source = (
-            source if source in ["گوگل", "تلگرام", "اینستاگرام"] else "مستقیم و سایر"
-        )
+        source=source if source in growth.SOURCES else growth.SOURCES[-1]
+        if k=='demo':abort(400)
         with conn() as c:
             if not c.execute(
                 "select 1 from pages where k=? and at between 1 and ? and json_extract(doc,'$.kind')!='faq'",
@@ -594,8 +619,11 @@ def bind(app, bot, limit):
                 c.execute("insert into vitals values(?,?,?)", (utc(), name, v))
                 c.execute("delete from vitals where rowid<=last_insert_rowid()-50000")
             return "", 204
+        limit("public-pages:"+ip(),120,60)
+        try:r=arrive(k,str(growth.SOURCES.index(source)))
+        except sqlite3.Error:return '',204
         stat(path(k), visitor=(source, ip() + request.user_agent.string[:160]))
-        return "", 204
+        return r
 
     @app.errorhandler(404)
     def missing(e):
@@ -710,7 +738,7 @@ def console(limit):
         admin = u["role"] == "admin"
         login = u["login"]
         k = f.get("k", "") if post else request.args.get("edit", "")
-        view = request.args.get("view", "stats" if admin else "posts")
+        view = request.args.get("view", "growth" if admin else "posts")
         if post:
             c.execute("begin immediate")
             if not c.execute(
@@ -870,6 +898,8 @@ def console(limit):
         for src1, dest in links.items():
             if dest not in pages or not 0 < pages[dest]["at"] <= utc():
                 flags.append((src1, "مقصد منتشر نشده"))
+        sources=growth.SOURCES
+        insights=growth.summary(c,since) if admin and view in ('growth','discovery') else None
         seo320 = growth.dashboard(c, docs(c)) if admin and view == "seo" else None
         return render_template(
             "studio.html", **locals(), sections=sections, stamp=utc(), site=site
@@ -981,6 +1011,7 @@ def change(c, pages, p, k, f, admin, login, op):
                 c.execute("insert or ignore into photos values(?,?)", (pic, b))
             data["pic"] = pic
         if kind == "post":
+            if admin and 'library40' in f:data['lesson']=f.get('lesson')=='yes'
             require(
                 data["body"] and data["author"] and data["category"],
                 "متن، نویسنده و دسته لازم است.",
@@ -1031,3 +1062,59 @@ def change(c, pages, p, k, f, admin, login, op):
         (k, dump(data), at, t, rev + 1),
     )
     return k
+
+# Anonymous acquisition cohorts. Never store referrer, URL query or raw account ID.
+def silent():
+    return request.headers.get('DNT')=='1' or request.headers.get('Sec-GPC')=='1' or growth.crawler(request.user_agent.string)
+
+def touch(c,cohort,event):
+    c.execute('insert into visits values(?,?,?,?,1) on conflict(d,source,page,event) do update set n=n+1',(*cohort,event))
+
+def attribution():
+    raw=request.cookies.get('tisaOrigin','')
+    data,_,sig=raw.rpartition('.')
+    if not sig or not hmac.compare_digest(sign('origin:'+data).encode(),sig.encode()):return
+    stamp,d,s,k=data.split(':')
+    if 0<=utc()-int(stamp)<1800:return d,s,k
+
+def arrive(k,source):
+    r=Response(status=204)
+    cohort=attribution()
+    if not cohort:
+        cohort=(day(),source,k)
+        data=':'.join((str(utc()),*cohort))
+        r.set_cookie('tisaOrigin',data+'.'+sign('origin:'+data),max_age=1800,httponly=True,secure=request.is_secure or bool(os.getenv('BASE_URL','').startswith('https')),samesite='Lax')
+        with conn() as c:
+            touch(c,cohort,'entry')
+            c.execute('delete from attribution where expires<?',(utc(),))
+    return r
+
+def track(event,uid=None):
+    from flask import has_request_context
+    try:
+        if has_request_context() and silent():return
+        with conn() as c:
+            c.execute('pragma busy_timeout=100')
+            if event=='first':
+                key=sign('activation:'+uid)
+                row=c.execute('delete from attribution where h=? and expires>? returning d,source,page',(key,utc())).fetchone()
+                if row:touch(c,tuple(row),event)
+                return
+            cohort=attribution()
+            if not cohort:return
+            if event=='demo':g.entered_demo=True
+            if event=='member':
+                if hmac.compare_digest(request.cookies.get('tisaTrial','').encode(),sign('trial:'+request.cookies.get('tisaOrigin','')).encode()):touch(c,cohort,'afterdemo')
+                g.completed_signup=True
+                c.execute('insert or ignore into attribution values(?,?,?,?,?)',(sign('activation:'+uid),*cohort,utc()+604800))
+            touch(c,cohort,event)
+    except sqlite3.Error:pass
+
+def robot_hit(status):
+    bot=growth.crawler(request.user_agent.string)
+    if not bot:return
+    try:
+        with conn() as c:
+            c.execute('pragma busy_timeout=45')
+            c.execute('insert into robots values(?,?,?,1,?) on conflict(d,name,status) do update set n=n+1,last=excluded.last',(day(),bot,status,utc()))
+    except sqlite3.Error:pass
