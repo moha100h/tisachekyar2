@@ -25,7 +25,7 @@ fi
 units=(tisa tisa@alerts tisa@backup)
 if systemctl is-active --quiet tisa@bot; then units+=(tisa@bot); elif systemctl is-enabled --quiet tisa@bot; then fail 'Enabled bot is not running. Check it first.'; fi
 for unit in nginx "${units[@]}"; do systemctl is-active --quiet "$unit" || fail "Service not running: $unit"; done
-if [[ -f $appdir/.release ]] && [[ $(cat "$appdir/.release") == "$hash" ]]; then echo 'Already up to date: 4.1.0'; exit 0; fi
+if [[ -f $appdir/.release ]] && [[ $(cat "$appdir/.release") == "$hash" ]]; then echo 'Already up to date: 4.1.2'; exit 0; fi
 if ! command -v tesseract >/dev/null || ! tesseract --list-langs 2>/dev/null | grep -qx fas || ! tesseract --list-langs 2>/dev/null | grep -qx eng; then
  export DEBIAN_FRONTEND=noninteractive
  apt-get -o Acquire::Retries=3 update
@@ -106,5 +106,5 @@ if [[ " ${units[*]} " != *" tisa@monitor "* ]]; then
 fi
 committed=1
 rm -rf -- "$old"
-echo "TISA CHECKYAR 4.1.0 OK: $url"
+echo "TISA CHECKYAR 4.1.2 OK: $url"
 echo "Private offline backup: $snap/full.tar"

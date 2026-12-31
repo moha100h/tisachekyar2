@@ -270,6 +270,7 @@ document.addEventListener("change", (e) => {
 });
 function validate(f) {
   const data = new FormData(f);
+  window.scanPayload411?.(f,data);
   if(f.dataset.save==='swap'){
     let remaining=BigInt($('#balance30',f).dataset.total),size=0;
     for(const n of data.getAll('row')){

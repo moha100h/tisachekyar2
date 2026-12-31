@@ -528,11 +528,11 @@ def dispatch(u,chat,m,t):
         except ValueError as exc:return tell(chat,str(exc))
         except Exception:return tell(chat,'دریافت تصویر انجام نشد. دوباره تلاش کنید.')
         if user(uid)['chat']!=chat:return
-        f={k:'' for k in fields};f.update(x['values']);f.update(image=file['file_id'],status=statuses[0],submission=ident(),alarm=choices['alarm'][0])
+        f={k:'' for k in fields};f.update({k:v for k,v in x['values'].items() if x['votes'][k]>1 or (k in ('num','bank') and x['scores'][k]>=65)});f.update(image=file['file_id'],status=statuses[0],submission=ident(),alarm=choices['alarm'][0])
         key=remember(uid,chat,'draft',dict(i=0,last=0,f=f,scanned=True))
         with db() as c:
             if not c.execute('update users set mode=? where id=? and chat=? and mode is null',('draft:'+key,uid,chat)).rowcount:return
-        tell(chat,'اسکن آزمایشی • صحت ارقام و تاریخ را با اصل مقایسه کنید.\n'+x['warning']+'\n'+'\n'.join(x['labels'][k]+' : '+v+' • اطمینان سطر '+str(x['scores'][k])+'٪' for k,v in x['values'].items()),None)
+        tell(chat,'اسکن چندمرحله‌ای • ارقام و تاریخ را با اصل مقایسه کنید.\n'+x['warning']+'\n'+'\n'.join(x['labels'][k]+' : '+v+(' • چند خوانش' if x['votes'][k]>1 else ' • تک‌خوانش؛ بررسی کنید') for k,v in x['values'].items()),None)
         return draft(uid,chat,'draft:'+key,m,'add:'+key+':open',True)
     if not action and not t and mode in ('گزارش روزانه','جستجوی صیادی'):return retry(chat,'لطفاً به‌جای فایل، عدد را به‌صورت متن بفرستید.')
     if t in ('/new','ثبت چک','➕ ثبت چک'):return draft(uid,chat,mode,m,'',False)

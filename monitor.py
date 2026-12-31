@@ -3,7 +3,7 @@ from core import *
 from html.parser import HTMLParser
 from urllib.parse import urlsplit,urljoin
 from urllib.robotparser import RobotFileParser
-import logging,shutil,socket,ssl,smtplib,http.client,xml.etree.ElementTree as ET
+import html, logging,shutil,socket,ssl,smtplib,http.client,xml.etree.ElementTree as ET
 from email.message import EmailMessage
 from contextlib import closing
 log=logging.getLogger('monitor')
@@ -114,18 +114,32 @@ def sample():
     metrics={'پردازنده':round(100*(1-(y-b)/max(x-a,1))),'رم':round(100*(1-ram['MemAvailable']/ram['MemTotal'])),'دیسک':round(100*disk.used/disk.total)}
     host=urlsplit(env('BASE_URL','')).hostname;issues=[];ms=days=None
     if metrics['دیسک']>=85 or disk.free<512*1024**2:issues.append('فضای ذخیره‌سازی کم است')
+    fault=''
     try:
-        start=time.monotonic();http=http.client.HTTPConnection('127.0.0.1',8724,timeout=4);http.request('GET','/login',headers={'Host':host or 'localhost'});r=http.getresponse();r.read();http.close()
-        if r.status!=200:raise ValueError()
-        ms=round(1000*(time.monotonic()-start))
-    except Exception:issues.append('وب پاسخ معتبر نمی‌دهد')
+        start=time.monotonic()
+        with closing(http.client.HTTPConnection('127.0.0.1',8724,timeout=6)) as conn:
+            conn.request('GET','/login',headers={'Host':host or 'localhost','X-Forwarded-Proto':urlsplit(env('BASE_URL','')).scheme or 'http','User-Agent':'TisaMonitor/4.1.2','DNT':'1'})
+            r=conn.getresponse();body=r.read(512000)
+            if r.status!=200:fault=f'کد پاسخ HTTP {r.status}'
+            elif 'ورود به حساب'.encode() not in body:fault='محتوای صفحهٔ ورود شناخته نشد'
+            else:ms=round(1000*(time.monotonic()-start))
+    except TimeoutError:fault='پاسخ پس از ۶ ثانیه نرسید'
+    except ConnectionRefusedError:fault='اتصال به سرویس وب رد شد'
+    except (OSError,http.client.HTTPException) as exc:fault='خطای ارتباط محلی: '+type(exc).__name__
+    except Exception:
+        log.exception('Internal probe error');fault='خطای داخلی ابزار پایش؛ قطعی سایت تأیید نشده است'
+    prev=load('sample');fails=0
+    if fault:
+        fails=1+(prev.get('webFailures',0) if 0<=time.time()-prev.get('ts',0)<180 else 0)
+        log.warning('Local probe /login #%d: %s',fails,fault)
+        if fails>=3:issues.append('پایش محلی صفحهٔ ورود • '+fault+' • '+str(fails)+' بار متوالی')
     if host and not re.fullmatch('[0-9.]+',host):
         try:
             with socket.create_connection(('127.0.0.1',443),timeout=4) as conn, ssl.create_default_context().wrap_socket(conn,server_hostname=host) as tls:
                 days=int((ssl.cert_time_to_seconds(tls.getpeercert()['notAfter'])-time.time())//86400)
             if days<=14:issues.append('کمتر از ۱۵ روز تا پایان SSL')
         except Exception:issues.append('اعتبار SSL مبدأ بررسی نشد')
-    return dict(metrics=metrics,ms=ms,days=days,issues=issues,at=stamp(),ts=time.time())
+    return dict(webFailures=fails,webError=fault,metrics=metrics,ms=ms,days=days,issues=issues,at=stamp(),ts=time.time())
 
 def dashboard():
     d=load('sample');d['jobs']=[];d['seo']=load('audit');d['volumes']=load('storage');alerts=d.setdefault('issues',[])
@@ -142,7 +156,10 @@ def dashboard():
 def notify(items):
     dst=env('MONITOR_EMAIL') or env('SMTP_FROM');last=load('last')
     if not dst or not items or time.time()-last.get('at',0)<21600:return
-    msg=EmailMessage();msg['To']=dst;msg['From']=env('SMTP_FROM');msg['Subject']='هشدار پایش چک‌یار تیسا';msg.set_content('\n'.join(items));ctx=ssl.create_default_context();port=int(env('SMTP_PORT','587'))
+    msg=EmailMessage();msg['To']=dst;msg['From']=env('SMTP_FROM');msg['Subject']='هشدار پایش چک‌یار تیسا';msg.set_content(stamp()+'\n'+'\n'.join(items)+'\nنتیجهٔ بررسی داخلی سرور است. در مدیریت، بخش پایش را بررسی کنید.')
+    alerts=''.join('<li>'+html.escape(i)+'</li>' for i in items)
+    msg.add_alternative(f"""<div dir="rtl" lang="fa" style="font:15px/2 Tahoma,sans-serif;background:#f3f4f6;padding:20px"><div style="margin:auto;max-width:520px;background:white;border-radius:16px;overflow:hidden"><div style="background:#202124;color:#f2cc77;padding:16px 24px">چک‌یار تیسا  |  پایش سرور</div><div style="padding:18px 24px"><small>{stamp()} • تهران</small><h3>نیاز به بررسی مدیر</h3><ul>{alerts}</ul><p>این گزارش از داخل سرور تهیه شده و به‌تنهایی نشان‌دهندهٔ قطعی عمومی سایت نیست. از پنل مدیریت، بخش پایش را بررسی کنید.</p></div></div></div>""",subtype='html')
+    ctx=ssl.create_default_context();port=int(env('SMTP_PORT','587'))
     with (smtplib.SMTP_SSL(env('SMTP_HOST'),port,timeout=15,context=ctx) if port==465 else smtplib.SMTP(env('SMTP_HOST'),port,timeout=15)) as server:
         if port!=465:server.starttls(context=ctx)
         if env('SMTP_USER'):server.login(env('SMTP_USER'),env('SMTP_PASS'))
