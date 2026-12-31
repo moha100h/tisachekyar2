@@ -245,6 +245,16 @@ def before():
     if request.endpoint=='index' and session.pop('signedout',False):return redirect('/login')
     if request.endpoint=='index' and not session.get('uid') and not request.args.get('page') and not any(x in request.args for x in ('q','person','status','project','kind','start','end','recipient')):
         return landing311()
+    if request.endpoint=='static' and request.method in ('GET','HEAD') and not request.headers.get('Range'):
+        name=request.view_args['filename']
+        if re.fullmatch(r'[a-zA-Z0-9_-]+\.(js|css|svg)',name):
+            encoding=request.accept_encodings.best_match(['br','gzip','identity'])
+            if encoding in ('br','gzip') and (root/'static'/name).is_file():
+                from flask import Response
+                blob,etag=static322(name,encoding)
+                out=Response(blob,mimetype={'js':'text/javascript','css':'text/css','svg':'image/svg+xml'}[name.split('.')[-1]])
+                out.headers['Content-Encoding']=encoding;out.set_etag(etag)
+                return out.make_conditional(request)
     if request.endpoint in ("static","sw"):
         return
     session.setdefault("csrf", token())
@@ -258,7 +268,7 @@ def before():
         if request.endpoint in ('auth','second','credential'):
             request.max_content_length=128*1024
         elif request.path != "/restore":
-            request.max_content_length = 74 * 1024**2 if request.endpoint in ("edit","swap") else 13 * 1024**2
+            request.max_content_length = 74 * 1024**2 if request.endpoint in ("edit","swap","batch") else 13 * 1024**2
         if not hmac.compare_digest(
             session["csrf"].encode(), request.form.get("csrf", "").encode()
         ):
@@ -307,6 +317,7 @@ def headers(r):
     if base.startswith('https://') and not re.fullmatch(r'[0-9.:]+',urlsplit(base).hostname or ''):
         r.headers['Strict-Transport-Security']='max-age=2592000'
     if request.endpoint == 'static' and r.status_code in (200,304):
+        r.vary.add('Accept-Encoding')
         r.headers['Cache-Control'] = 'public, max-age=604800' if request.path.endswith('.ttf') else 'public, max-age=0, must-revalidate'
     if r.mimetype == "application/pdf":
         r.headers["Content-Security-Policy"] = "frame-ancestors 'none'"
@@ -334,7 +345,7 @@ def headers(r):
             r.set_data(gzip.compress(r.get_data(),compresslevel=4,mtime=0));r.headers['Content-Encoding']='gzip'
         r.add_etag();r.make_conditional(request)
     if request.endpoint in ('social311','media311') and r.status_code==200:r.headers['Cache-Control']='public, max-age=86400'
-    if request.endpoint=='static' and r.status_code in (200,304) and request.args.get('v') in ('313','314','315','320') and request.path.endswith(('.js','.css')):
+    if request.endpoint=='static' and r.status_code in (200,304) and request.args.get('v') in ('313','314','315','320','321','322','323') and request.path.endswith(('.js','.css')):
         r.headers['Cache-Control']='public, max-age=31536000, immutable'
     if request.endpoint=='static' and r.status_code in (200,304) and request.path.endswith(('.woff2','.webp')):r.headers['Cache-Control']='public,max-age=604800'
     return r
@@ -620,7 +631,7 @@ def index():
         k: v
         for k, v in request.args.items()
         if k
-        in "kind status q time num sayad person project recipient start end id sort star".split()
+        in "kind status q time num sayad person project bank recipient start end id sort star".split()
         and v
     }
     if page == "home":
@@ -707,11 +718,13 @@ def edit(cid):
     if request.method == "POST":
         file = request.files.get("image")
         uid=g.u['id'];warn=[];pic=file.read() if file else None
+        prepared=photo(pic) if file else None
+        extras=[photo(x.read()) for x in request.files.getlist('extra') if x]
         with db(uid) as con:
             con.execute('begin immediate')
-            saved=save(uid,request.form,cid,pic,extra=[x.read() for x in request.files.getlist('extra') if x],drop=request.form.getlist('drop'),conn=con,warnings=warn)
-            verify_review(uid,warn,request.form.get('ack'),dict(data={k:v for k,v in request.form.items() if k!='ack'},pic=digest(pic or b'')))
-            clean(con)
+            saved=save(uid,request.form,cid,pic,prepared_extra=extras,drop=request.form.getlist('drop'),conn=con,warnings=warn,prepared=prepared)
+            verify_review(uid,warn,request.form.get('ack'),dict(data={k:v for k,v in request.form.items() if k!='ack'},pic=digest(pic or b''),extras=list(map(digest,extras))))
+            if cid:clean(con)
         if not cid and not showcase.active():studio.stat('اولین ثبت تکی وب',uid)
         audit(g.u['id'],'ویرایش چک' if cid else 'ثبت چک',saved)
         return {"id": saved} if ajax() else redirect("/check/" + saved)
@@ -727,7 +740,7 @@ def edit(cid):
                     + "!='' order by 1"
                 )
             ]
-            for key in ["person", "project"]
+            for key in ["person", "project", "bank"]
         }
     return render_template("edit.html", r=r, cid=cid, suggestions=suggestions)
 
@@ -754,12 +767,12 @@ def image(cid):
         r = one(
             c,
             "select "
-            + ("original" if dl else "preview")
+            + ("original" if dl else "coalesce(preview,original)")
             + " from pics join checks on hash=pic where id=?",
             cid,
         )
         if request.args.get('extra'):
-            r=one(c,'select '+('original' if dl else 'preview')+' from pics p join files f on f.hash=p.hash join checks on id=f.cid where f.cid=? and f.hash=?',cid,request.args['extra'])
+            r=one(c,'select '+('original' if dl else 'coalesce(preview,original)')+' from pics p join files f on f.hash=p.hash join checks on id=f.cid where f.cid=? and f.hash=?',cid,request.args['extra'])
     if not r:
         abort(404)
     ext = Image.open(io.BytesIO(r[0])).format.lower() if dl else "webp"
@@ -856,6 +869,7 @@ def settings():
                     uid,
                 ),
             )
+
         flash("تنظیمات ذخیره شد.")
         return redirect("/settings")
     files = [
@@ -1007,7 +1021,7 @@ def filters():
     from urllib.parse import urlencode
     name=request.form.get('label','').strip()[:48]
     if not name:abort(400)
-    value=urlencode({k:v[:160] for k,v in request.form.items() if k in 'q time kind status num sayad person recipient project sort star start end'.split() and v})
+    value=urlencode({k:v[:160] for k,v in request.form.items() if k in 'q time kind status num sayad person recipient bank project sort star start end'.split() and v})
     with db(g.u['id']) as c:
         if request.form.get('remove'):c.execute('delete from filters where name=?',(name,))
         else:c.execute('insert or replace into filters values(?,?)',(name,value))
@@ -1019,7 +1033,7 @@ def notifications():
     return render_template('alerts.html',page='alerts',cfg=follow_config(g.u['id']),scheduled=follow_list(g.u['id']),active_alerts=reminders(g.u['id']))
 
 
-columns=dict(num='شماره چک',sayad='شناسه صیادی',person='طرف حساب',amount='مبلغ (ریال)',issued='صدور',due='سررسید',kind='نوع',owner='مالک',medium='قالب',phone='موبایل',project='پروژه',status='وضعیت',recipient='گیرنده',note='توضیحات')
+columns=dict(num='شماره چک',sayad='شناسه صیادی',person='طرف حساب',amount='مبلغ (ریال)',issued='صدور',due='سررسید',kind='نوع',owner='مالک',medium='قالب',phone='موبایل',project='پروژه',status='وضعیت',recipient='گیرنده',note='توضیحات',bank='نام بانک')
 
 
 @app.get('/excel')
@@ -1047,7 +1061,7 @@ def read_sheet(file):
     file.seek(0);book=load_workbook(file,read_only=True,keep_links=False)
     try:
         it=book.active.iter_rows(max_col=len(columns),max_row=502)
-        if [x.value for x in next(it)]!=list(columns.values()):raise ValueError()
+        if [x.value for x in next(it)] not in (list(columns.values()),list(columns.values())[:-1]+[None]):raise ValueError()
         records=[]
         for row in it:
             if all(x.value is None for x in row):continue
@@ -1062,7 +1076,9 @@ def read_sheet(file):
 @app.route('/batch',methods=['GET','POST'])
 def batch():
     uid=g.u['id']
-    if request.method=='GET':return render_template('batch.html',page='batch',columns=columns)
+    if request.method=='GET':
+        with db(uid) as c:banks=[r[0] for r in c.execute("select distinct bank from checks where bank!='' order by bank limit 150")]
+        return render_template('batch.html',page='batch',columns=columns,banks=banks)
     if request.files.get('excel'):
         try:records=read_sheet(request.files['excel'].stream)
         except Exception:raise ValueError('از الگوی تیسا بدون فرمول استفاده کنید. صیادی و اعداد طولانی را متن قرار دهید.')
@@ -1071,7 +1087,24 @@ def batch():
     if not isinstance(records,list) or not 1<=len(records)<=500:raise ValueError('بین یک تا ۵۰۰ چک وارد کنید.')
     key=request.form.get('key','')
     if not re.fullmatch('[a-f0-9]{32}',key):abort(400)
-    with db(uid) as c:
+    import tempfile,contextlib
+    with contextlib.ExitStack() as stack:
+        pictures={};hashes={};prepared_by_hash={};size=0
+        for name,upload in request.files.items(multi=True):
+            if not upload or name=='excel':continue
+            if not re.fullmatch(r'pic[1-9][0-9]{0,2}',name) or request.files.get('excel'):abort(400)
+            n=int(name[3:])
+            if n>len(records) or n in pictures:abort(400)
+            b=upload.read(12582913);size+=len(b)
+            if size>72*1024**2:raise ValueError('جمع تصاویر بیشتر از ۷۲ مگابایت است.')
+            key323=hashes[name]=digest(b)
+            if key323 in prepared_by_hash:
+                pictures[n]=prepared_by_hash[key323];del b;continue
+            temp=stack.enter_context(tempfile.TemporaryFile())
+            try:temp.write(photo(b))
+            except ValueError as e:raise ValueError('ردیف '+fa(n)+' • '+str(e))
+            pictures[n]=prepared_by_hash[key323]=temp;del b
+        c=stack.enter_context(db(uid))
         c.execute('begin immediate')
         if not c.execute('insert or ignore into batches values(?)',(key,)).rowcount:raise ValueError('این فرم قبلاً ثبت شده است.')
         warn=[]
@@ -1080,9 +1113,12 @@ def batch():
             f={k:str(row.get(k,'')) for k in columns};f.update(a7=1,a3=1,a1=1,a0=1)
             for k,v in dict(kind=kinds[0],medium='کاغذی',owner='خودم',status=statuses[0]).items():f[k]=f[k] or v
             f['status']={v:k for k,v in labels.items()}.get(f['status'],f['status'])
-            try:save(uid,f,conn=c,warnings=warn)
+            try:
+                picture=pictures.get(i)
+                if picture:picture.seek(0)
+                save(uid,f,conn=c,warnings=warn,prepared=picture.read() if picture else None)
             except ValueError as e:raise ValueError('ردیف '+fa(i)+' • '+str(e))
-        verify_review(uid,warn,request.form.get('ack'),dict(rows=records))
+        verify_review(uid,warn,request.form.get('ack'),dict(rows=records,pics=hashes))
     audit(uid,'ثبت گروهی',str(len(records)));return {'ok':True,'count':len(records)}
 
 
@@ -1149,7 +1185,7 @@ def swap(cid):
     for n in f.getlist('row'):
         if not re.fullmatch('[0-9]{1,5}',n):abort(400)
         file=request.files.get('img'+n)
-        items.append(({k:f.get(k+n,'') for k in ['num','sayad','amount','issued','due','person','medium','owner','phone','note','project']},file.read() if file else None))
+        items.append(({k:f.get(k+n,'') for k in ['num','sayad','amount','issued','due','person','medium','owner','phone','note','project','bank']},file.read() if file else None))
     exchange(uid,cid,f.get('rev'),f.get('reason',''),items,f.get('ack'))
     return {'url':('/demo' if showcase.active() else '')+'/exchanges/'+cid}
 
@@ -1189,7 +1225,7 @@ def exchanges(cid=None):
         if request.args.get('pic'):
             h=request.args['pic']
             if h not in files+[r['pic']]:abort(404)
-            pic=one(c,'select original,preview from pics where hash=?',h);dl='download' in request.args
+            pic=one(c,'select original,coalesce(preview,original) from pics where hash=?',h);dl='download' in request.args
             return send_file(io.BytesIO(pic[0 if dl else 1]),mimetype='application/octet-stream' if dl else 'image/webp',as_attachment=dl,download_name='original.'+Image.open(io.BytesIO(pic[0])).format.lower())
         if 'pdf' in request.args:return send_file(io.BytesIO(pdf(kids,uid,dict(num=r['num'],ts=x['ts'],reason=x['reason'],amount=r['amount'],person=r['person'],due=r['due']))),mimetype='application/pdf',download_name='exchange.pdf')
         for kid in kids:
@@ -1222,4 +1258,10 @@ def renew(cid):
 import studio,functools,brotli
 @functools.lru_cache(80)
 def compress320(body):return brotli.compress(body,quality=4)
+@functools.lru_cache(64)
+def static322(name,encoding):
+    import gzip
+    source=(root/'static'/name).read_bytes()
+    blob=brotli.compress(source,quality=5) if encoding=='br' else gzip.compress(source,compresslevel=5,mtime=0)
+    return blob,digest(blob)
 landing311=studio.bind(app,bot_name,rate)

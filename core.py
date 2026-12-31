@@ -108,7 +108,7 @@ def db(uid=None):
     c.create_function("norm", 1, norm)
     try:
         version = c.execute("pragma user_version").fetchone()[0]
-        if version in (26,27):
+        if version in (26,27,28):
             pass
         elif version == (25 if uid is None else 23):
             pass
@@ -145,7 +145,7 @@ def db(uid=None):
                     update lookup set value={text('new.')} where cid=new.id; end;
                 insert or ignore into lookup select id,{text('')} from checks;
                 pragma user_version=23; commit;""")
-        if version not in (26,27):
+        if version not in (26,27,28):
             if uid is None:
                 c.executescript("""begin immediate;
                 create table if not exists sessions(sid text primary key,uid text,dev text,seen int,ver int);
@@ -180,7 +180,7 @@ def db(uid=None):
             create table if not exists follow(cid text primary key references checks(id) on delete cascade,due text,at integer,n integer,muted integer);
             create trigger if not exists reset_follow after update of due,status on checks when new.due!=old.due or new.status!=old.status begin delete from follow where cid=old.id;end;
             commit;""")
-        if version!=27:
+        if version not in (27,28):
             indexes = ("""
             create index if not exists checks_summary on checks(kind,status,amount);
             create index if not exists due_reverse on checks(due desc);
@@ -194,6 +194,20 @@ def db(uid=None):
             create index if not exists code_expiry on codes(expires);
             """)
             c.executescript('begin immediate;'+indexes+'pragma user_version=27; commit;')
+        if uid and version!=28:
+            c.execute('begin immediate')
+            if not any(x[1]=='bank' for x in c.execute('pragma table_info(checks)')):
+                c.execute("alter table checks add column bank text not null default ''")
+            c.execute('create index if not exists bank_idx on checks(bank)')
+            c.execute("create index if not exists past_pic on exchanges(json_extract(original,'$.pic'))")
+            c.execute("create index if not exists bin_pic on trash(json_extract(payload,'$.row.pic'))")
+            c.execute('create index if not exists person_sum on checks(person,amount,id)')
+            fields=['num','sayad','person','phone','project','recipient','bank']
+            expr=lambda prefix:'||char(31)||'.join('norm('+prefix+x+')' for x in fields)
+            for name in ('search_add','search_edit'):c.execute('drop trigger if exists '+name)
+            c.execute(f"create trigger search_add after insert on checks begin insert or replace into lookup values(new.id,{expr('new.')}); end")
+            c.execute(f"create trigger search_edit after update of {','.join(fields)} on checks begin update lookup set value={expr('new.')} where cid=new.id; end")
+            c.execute('pragma user_version=28');c.commit()
         with c:
             yield c
     finally:
@@ -214,28 +228,43 @@ def ident():
 
 
 def photo(b):
+    """One canonical WebP per upload. Never transcode during ordinary backup."""
     try:
-        if len(b) > 12 * 1024**2:
-            raise ValueError()
-        im = Image.open(io.BytesIO(b), formats=["JPEG", "WEBP", "PNG"])
-        if im.width * im.height > 24000000 or getattr(im, "is_animated", False):
-            raise ValueError()
-        im.thumbnail((2200, 2200))
-        im = ImageOps.exif_transpose(im)
-        if im.has_transparency_data:
-            layer = im.convert("RGBA")
-            im = Image.new("RGB", im.size, "white")
-            im.paste(layer, mask=layer.getchannel("A"))
-        out = io.BytesIO()
-        im.convert("RGB").save(out, "WEBP", quality=87, method=5)
-        return out.getvalue()
+        if not b or len(b)>12*1024**2:raise ValueError()
+        with Image.open(io.BytesIO(b),formats=['JPEG','PNG','WEBP']) as src:
+            if src.width*src.height>24000000 or getattr(src,'is_animated',False):raise ValueError()
+            # Preserve sharp small scans; avoid a second lossy generation on re-upload.
+            if (src.format=='WEBP' and max(src.size)<=2400 and not src.has_transparency_data
+                and not any(src.info.get(k) for k in ('exif','xmp','icc_profile'))
+                and len(b)<=max(256000,src.width*src.height//2)
+                and b[12:16] in (b'VP8 ',b'VP8L') and int.from_bytes(b[16:20],'little')+20 in (len(b),len(b)-1)):
+                src.load();return b
+            edge=2400 if min(src.size)*2<max(src.size) else 2200
+            src.thumbnail((edge,edge),Image.Resampling.LANCZOS,reducing_gap=2)
+            im=ImageOps.exif_transpose(src)
+            if im.has_transparency_data:
+                layer=im.convert('RGBA');im=Image.new('RGB',layer.size,'white')
+                im.paste(layer,mask=layer.getchannel('A'))
+            elif im.mode!='RGB':im=im.convert('RGB')
+            im.info.clear()
+            # Few-colour scans and line art can be both lossless and very small.
+            flat=im.getcolors(32) is not None
+            out=io.BytesIO()
+            im.save(out,'WEBP',lossless=flat,quality=65 if flat else (88 if max(im.size)<1600 else 80),method=3)
+            result=out.getvalue()
+            if len(result)>12*1024**2:raise ValueError()
+            return result
     except Exception:
-        raise ValueError(
-            "تصویر معتبر PNG، JPG یا WebP تا ۱۲ مگابایت و ۲۴ مگاپیکسل انتخاب کنید."
-        )
+        raise ValueError('تصویر معتبر PNG، JPG یا WebP تا ۱۲ مگابایت و ۲۴ مگاپیکسل انتخاب کنید.')
 
 
-def save(uid, f, cid=None, image=None, extra=(), drop=(), conn=None, warnings=None):
+def store_photo(c,blob):
+    key=digest(blob)
+    c.execute('insert or ignore into pics(hash,original,preview) values(?,?,NULL)',(key,blob))
+    return key
+
+
+def save(uid, f, cid=None, image=None, extra=(), drop=(), conn=None, warnings=None, prepared=None, prepared_extra=None):
     r = {}
     for k, opts in dict(
         kind=kinds,
@@ -247,7 +276,7 @@ def save(uid, f, cid=None, image=None, extra=(), drop=(), conn=None, warnings=No
             raise ValueError("گزینه‌های چک را کامل کنید.")
         r[k] = f[k]
     for k, n in dict(
-        num=40, sayad=16, person=100, phone=15, project=100, note=1500, recipient=100
+        bank=100, num=40, sayad=16, person=100, phone=15, project=100, note=1500, recipient=100
     ).items():
         v = f.get(k, "").strip()
         r[k] = norm(v) if k in ["num", "sayad", "phone"] else v
@@ -275,7 +304,8 @@ def save(uid, f, cid=None, image=None, extra=(), drop=(), conn=None, warnings=No
     )
     if r["issued"] > r["due"]:
         raise ValueError("سررسید قبل از صدور است.")
-    preview = photo(image) if image else None
+    preview = prepared or (photo(image) if image is not None else None)
+    extras=prepared_extra if prepared_extra is not None else [photo(b) for b in extra]
     with (nullcontext(conn) if conn else db(uid)) as c:
         if not conn: c.execute("begin immediate")
         if not cid and f.get("submission"):
@@ -295,11 +325,7 @@ def save(uid, f, cid=None, image=None, extra=(), drop=(), conn=None, warnings=No
         )
         if not cid and f.get("submission"):
             c.execute("insert into submissions values(?,?)", (key, r["id"]))
-        if image:
-            r["pic"] = digest(image)
-            c.execute(
-                "insert or ignore into pics values(?,?,?)", (r["pic"], image, preview)
-            )
+        if preview:r['pic']=store_photo(c,preview)
         if r['sayad'] and (one(c,"select 1 from exchanges where json_extract(original,'$.sayad')=?",r['sayad']) or one(c,'select 1 from checks where sayad=? and id<>?',r['sayad'],r['id'])):raise ValueError('شناسه صیادی تکراری است.')
         if old and (r['amount']!=old['amount'] or r['kind']!=old['kind']) and parent_of(c,cid):raise ValueError('مبلغ و جهت چک جایگزین برای حفظ تراز ثابت است.')
         if warnings is not None: warnings.extend(inspect_row(c,r,old))
@@ -338,14 +364,13 @@ def save(uid, f, cid=None, image=None, extra=(), drop=(), conn=None, warnings=No
             raise ValueError("شناسه صیادی تکراری است.")
         for hsh in drop:
             c.execute('delete from files where cid=? and hash=?',(r['id'],hsh))
-        for b in extra:
-            key=digest(b)
-            if key==r['pic']: continue
-            c.execute('insert or ignore into pics values(?,?,?)',(key,b,photo(b)))
+        for b in extras:
+            key=store_photo(c,b)
+            if key==r['pic']:continue
             c.execute('insert or ignore into files values(?,?)',(r['id'],key))
         c.execute('delete from files where cid=? and hash=?',(r['id'],r['pic']))
         if one(c,'select count(*) from files where cid=?',r['id'])[0]>5: raise ValueError('حداکثر پنج تصویر تکمیلی مجاز است.')
-        if not conn: clean(c)
+        if not conn and (drop or (old and old["pic"]!=r["pic"])): clean(c)
         return r["id"]
 
 
@@ -396,7 +421,7 @@ def rows(uid, f, page=None, size=40, filter_names=None):
     q = "select * from checks where 1"
     if f.get("star"): q+=" and id in (select cid from stars)"
     p = []
-    for k in ["id", "kind", "status", "person", "project", "recipient", "sayad", "num"]:
+    for k in ["id", "kind", "status", "person", "project", "recipient", "bank", "sayad", "num"]:
         if f.get(k):
             q += " and " + k + "=?"
             p.append(norm(f[k]) if k in ["sayad", "num"] else f[k].strip())
@@ -439,7 +464,7 @@ def rows(uid, f, page=None, size=40, filter_names=None):
             totals = {x[0]:int(x[2]) for x in sums}
             pages = max(1,(count+size-1)//size)
             page = max(1,min(page,pages))
-            cols = 'id,rev,kind,amount,person,project,num,sayad,status,due'
+            cols = 'id,rev,kind,amount,person,project,bank,num,sayad,status,due'
             res = c.execute(q.replace('select *','select '+cols)+' order by '+order+',rowid desc limit ? offset ?',p+[size,(page-1)*size]).fetchall()
             return res,count,[totals.get(k,0) for k in kinds],page,pages
         res = c.execute(q + " order by " + order + ",rowid desc", p).fetchall()
@@ -525,9 +550,9 @@ def zip_enabled(uid):
         return not one(c,'select 1 from mute_zip where uid=?',uid)
 
 
-def backup(uid, notify=True):
+def backup(uid, notify=True, *, safety=False):
     u = user(uid) if notify else None
-    path = build_zip(uid)
+    path = build_zip(uid,safety=safety)
     if u and u['chat'] and env('BOT_TOKEN'):
         with db() as c:
             c.execute("insert into outbox(name,uid,chat,due) select ?,id,chat,0 from users where id=? and chat=? and not exists(select 1 from mute_zip where uid=users.id)", (path.name,uid,u['chat']))
@@ -535,7 +560,7 @@ def backup(uid, notify=True):
 
 
 def archive_zip(uid,file,write=False):
-    z=pyzipper.AESZipFile(file,'w' if write else 'r',compression=pyzipper.ZIP_DEFLATED,compresslevel=9)
+    z=pyzipper.AESZipFile(file,'w' if write else 'r',compression=pyzipper.ZIP_DEFLATED,compresslevel=5)
     z.setpassword(sign(('archive-v26:'+uid).encode()).encode())
     if write: z.setencryption(pyzipper.WZ_AES,nbits=256)
     return z
@@ -545,7 +570,7 @@ def image_keys(data):
     return {json.loads(x['original'])['pic'] for x in data.get('exchanges',[]) if json.loads(x['original'])['pic']} | {r['pic'] for r in data['checks'] if r['pic']} | {r['hash'] for r in data.get('files',[])} | {json.loads(r['payload'])['row']['pic'] for r in data.get('trash',[])} - {None}
 
 
-def build_zip(uid):
+def build_zip(uid,*,safety=False):
     tmp = home / (ident() + ".tmp")
     dest = home / (uid + "-" + str(time.time_ns()) + ".zip")
     try:
@@ -563,8 +588,14 @@ def build_zip(uid):
             # Revision tokens are regenerated on every restore, never reused.
             for row in data['checks']:
                 row.pop('rev', None)
+            # Bind both the source key and the stored image digest to the signed manifest.
+            expected=image_keys(data);packed={}
+            if not safety:
+                for h,b in c.execute('select hash,preview from pics where length(original)>length(preview)+1024'):
+                    if h in expected:packed[h]=digest(b)
+                if packed:data.update(v=2,packed=packed)
             raw = json.dumps(data, ensure_ascii=False, separators=(',',':')).encode()
-            expected = image_keys(data)
+            expected = {packed.get(h,h) for h in expected}
             if len(raw) > 64000000:
                 raise ValueError("حجم داده متنی بیش از ظرفیت بازیابی است؛ پشتیبان کامل سرور تهیه کنید.")
             prior = archives(uid)
@@ -585,8 +616,13 @@ def build_zip(uid):
                     pass
             z.writestr("data.json", raw)
             z.writestr("signature", sign(raw))
-            for h, b in c.execute("select hash,original from pics"):
-                if h not in expected: continue
+            for source in image_keys(data):
+                h=packed.get(source,source)
+                if h not in expected:continue
+                col='preview' if source in packed else 'original'
+                rec=one(c,'select '+col+' from pics where hash=?',source)
+                if not rec:raise ValueError('تصویر پیدا نشد.')
+                b=rec[0]
                 if digest(b) != h: raise ValueError('تصویر اصلی ناسالم است.')
                 expected.remove(h)
                 z.writestr(h, b, zipfile.ZIP_STORED)
@@ -611,29 +647,60 @@ def restore(uid, file, protect=False, chat=None):
             if not hmac.compare_digest(sign(raw).encode(), z.read("signature")):
                 raise ValueError()
             data = json.loads(raw)
-            if data["owner"] != uid or data["v"] != 1:
+            if data["owner"] != uid or data["v"] not in (1,2):
                 raise ValueError()
-            pics = image_keys(data)
+            packed=data.get('packed',{})
+            originals=image_keys(data)
+            pics={packed.get(h,h) for h in originals}
             if sorted(z.namelist()) != sorted(["signature", "data.json", *pics]):
                 raise ValueError()
+            # Retain at most 12 MiB of verified bytes locally to avoid decrypting twice.
+            verified={};remaining=12*1024**2
             for h in pics:
-                if z.getinfo(h).file_size > 12 * 1024**2 or digest(z.read(h)) != h:
-                    raise ValueError()
+                if z.getinfo(h).file_size>12*1024**2:raise ValueError()
+                blob=z.read(h)
+                if digest(blob)!=h:raise ValueError()
+                if len(blob)<=remaining:
+                    verified[h]=blob;remaining-=len(blob)
+                del blob
             with db(uid) as c:
                 c.execute("begin immediate")
                 if protect:
                     # WAL readers can snapshot the last commit under this writer lock.
-                    backup(uid)
+                    backup(uid,safety=True)
                 if chat is not None and user(uid)['chat'] != chat:
                     raise ValueError()
                 c.execute("delete from submissions")
                 c.execute("delete from batches")
                 c.execute("delete from checks")
                 for t in ("files","trash","stars","filters","exchanges","options30","follow"): c.execute("delete from "+t)
-                c.execute("delete from pics")
-                for h in pics:
-                    b = z.read(h)
-                    c.execute("insert into pics values(?,?,?)", (h, b, photo(b)))
+                # Keep byte-identical originals when available in this same account.
+                mapping={};available=set()
+                for h in originals:
+                    local=one(c,'select original from pics where hash=?',h)
+                    if local and digest(local[0])==h:available.add(h)
+                    else:mapping[h]=packed.get(h,h)
+                def remap(r):r['pic']=mapping.get(r['pic'],r['pic'])
+                for r in data['checks']:remap(r)
+                for r in data.get('files',[]):r['hash']=mapping.get(r['hash'],r['hash'])
+                for table,key in [('trash','payload'),('exchanges','original')]:
+                    for item in data.get(table,[]):
+                        value=json.loads(item[key]);remap(value['row'] if table=='trash' else value)
+                        item[key]=json.dumps(value,ensure_ascii=False)
+                data['files']=list({(r['cid'],r['hash']):r for r in data.get('files',[])}.values())
+                previews=set(packed.values())
+                for h in set(mapping.values())-available:
+                    b=verified.pop(h,None)
+                    if b is None:
+                        b=z.read(h)
+                        if digest(b)!=h:raise ValueError()
+                    if h in previews or (b[:4]==b'RIFF' and b[8:12]==b'WEBP'):
+                        with Image.open(io.BytesIO(b),formats=['WEBP']) as im:
+                            if im.width*im.height>24000000 or im.is_animated:raise ValueError()
+                            im.load()
+                            preview=None if max(im.size)<=2400 and not im.info.get('exif') else photo(b)
+                    else:preview=photo(b)
+                    c.execute('insert or replace into pics values(?,?,?)',(h,b,preview))
                 for table in ["checks", "sent", "files", "trash", "stars", "filters", "exchanges", "options30", "follow", "submissions", "batches"]:
                     for x in data.get(table,[]):
                         if table == "checks":
@@ -648,7 +715,7 @@ def restore(uid, file, protect=False, chat=None):
                             + ")",
                             x,
                         )
-                sweep(c)
+                sweep(c);clean(c)
                 for table in ('checks','sent'):
                     if one(c,'select count(*) from '+table)[0] != len(data[table]):
                         raise ValueError()
@@ -744,7 +811,7 @@ def inspect_row(c,r,old=None):
     out=[];cid=r['id']
     if not old or any(old[k]!=r[k] for k in ('person','num','amount')):
         if one(c,'select 1 from checks where num=? and amount=? and norm(person)=? and id<>?',r['num'],r['amount'],norm(r['person']),cid):out.append('همین شماره، مبلغ و طرف حساب قبلاً ثبت شده است.')
-        n,total=one(c,'select count(*),exact_sum(amount) from checks where person=? and id<>?',r['person'],cid)
+        n,total=totals_query(c,'select count(*),exact_sum(amount) from checks where person=? and id<>?',(r['person'],cid))[0]
         if n and r['amount']*n>=10*int(total):out.append('مبلغ دست‌کم ۱۰ برابر میانگین این شخص است؛ تعداد صفرها را بررسی کنید.')
     if not old or old['due']!=r['due']:
         dt=jd.date(*map(int,r['due'].split('/'))).togregorian()
@@ -775,6 +842,7 @@ def parent_of(c,cid):
 
 def exchange(uid,cid,rev,reason,items,ack='',log_event=True):
     if not reason.strip() or len(reason)>500 or not 1<=len(items)<=12:raise ValueError('دلیل و یک تا ۱۲ جایگزین لازم است.')
+    items=[(data,photo(img) if img is not None else None) for data,img in items]
     with db(uid) as c:
         c.execute('begin immediate')
         r=one(c,'select * from checks where id=? and rev=?',cid,rev)
@@ -785,8 +853,8 @@ def exchange(uid,cid,rev,reason,items,ack='',log_event=True):
             for a in r['alerts'].split(','):f['a'+a]=1
             if norm(f['num']) in seen|{r['num']}:raise ValueError('شماره جایگزین‌ها باید متفاوت باشد.')
             seen.add(norm(f['num']));forms.append([data,digest(img) if img else ''])
-            child=save(uid,f,image=img,conn=c,warnings=warn)
-            kids.append(dict(one(c,'select id,num,sayad,person,issued,due,kind,amount,status,recipient,medium,owner,phone,note,project from checks where id=?',child)))
+            child=save(uid,f,prepared=img,conn=c,warnings=warn)
+            kids.append(dict(one(c,'select id,num,sayad,person,issued,due,kind,amount,status,recipient,medium,owner,phone,note,project,bank from checks where id=?',child)))
         if sum(x['amount'] for x in kids)!=r['amount']:raise ValueError('جمع جایگزین‌ها باید دقیقاً برابر مبلغ اصلی باشد.')
         verify_review(uid,warn,ack,dict(rev=rev,forms=forms))
         c.execute('insert into exchanges values(?,?,?,?,?)',(cid,stamp(),reason,json.dumps(dict(r),ensure_ascii=False),json.dumps(kids,ensure_ascii=False)))

@@ -89,7 +89,7 @@ def listing(uid,chat,f,page=1,key=None,mid=None):
 
 def report(uid,chat):
     with db(uid) as c:
-        stats=c.execute('select kind,status,count(*),exact_sum(amount) from checks group by kind,status').fetchall()
+        stats=totals_query(c,'select kind,status,count(*),exact_sum(amount) from checks group by kind,status')
     if not stats: return tell(chat,'هنوز چکی ثبت نشده است.')
     out=['📊 چک‌یار تیسا  |  '+fa(today()),'مبلغ‌ها به ریال']
     for k in kinds+statuses:
@@ -147,9 +147,9 @@ def line(r):
     return f"{r['kind']} | {r['person']} | {fa(r['num'])}\n{money(r['amount'])} ریال • {fa(r['due'])} • {r['status']}"
 
 
-fields=dict(kind='نوع چک',owner='مالک',medium='قالب',num='شماره چک',amount='مبلغ به ریال',person='طرف حساب',issued='تاریخ صدور',due='سررسید',sayad='شناسه صیادی',phone='موبایل',project='پروژه',note='توضیحات',image='تصویر',alarm='یادآوری')
+fields=dict(kind='نوع چک',owner='مالک',medium='قالب',num='شماره چک',amount='مبلغ به ریال',person='طرف حساب',issued='تاریخ صدور',due='سررسید',sayad='شناسه صیادی',phone='موبایل',project='پروژه',bank='نام بانک',note='توضیحات',image='تصویر',alarm='یادآوری')
 choices=dict(kind=kinds,owner=['خودم','مشتری'],medium=['کاغذی','دیجیتال'],alarm=['۷، ۳، ۱ روز و روز موعد','خاموش'])
-optional={'sayad','phone','project','note','image'}
+optional={'sayad','phone','project','bank','note','image'}
 
 def fetch_photo(fid):
     info=api('getFile',file_id=fid)
@@ -158,7 +158,6 @@ def fetch_photo(fid):
     with requests.get('https://api.telegram.org/file/bot'+os.environ['BOT_TOKEN']+'/'+path,stream=True,timeout=15) as res:
         res.raise_for_status()
         b=res.raw.read(12*1024**2+1)
-    photo(b)
     return b
 
 def draft(uid,chat,state,m,action,cb):
@@ -188,6 +187,7 @@ def draft(uid,chat,state,m,action,cb):
     try:
         if cmd=='save' and not k:
             img=fetch_photo(f['image']) if f.get('image') and f['image']!='keep' else None
+            prepared=photo(img) if img is not None else None
             f['remove']=bool(d.get('cid') and not f['image'])
             for slot in ('a7','a3','a1','a0'):f.pop(slot,None)
             if f['alarm']==choices['alarm'][0]:f.update(a7=1,a3=1,a1=1,a0=1)
@@ -199,7 +199,7 @@ def draft(uid,chat,state,m,action,cb):
                 warn=[]
                 with db(uid) as book:
                     book.execute('begin immediate')
-                    cid=save(uid,f,d.get('cid'),image=img,conn=book,warnings=warn)
+                    cid=save(uid,f,d.get('cid'),prepared=prepared,conn=book,warnings=warn)
                     verify_review(uid,warn,d.get('ack'),f);clean(book)
                 con.execute('update users set mode=null where id=?',(uid,))
             views.pop(old,None);audit(uid,'ویرایش از تلگرام' if d.get('cid') else 'ثبت چک از تلگرام',cid)
@@ -249,8 +249,8 @@ def draft(uid,chat,state,m,action,cb):
     def b(label,op,style='primary'):return btn(label,'add:'+key+':'+op,style)
     rows_=[];hint='از منوی پایین انتخاب کنید'
     if i<len(names):
-        k=names[i];text=('مشخصات چک' if i<4 else 'مبلغ و تاریخ‌ها' if i<8 else 'اطلاعات تکمیلی' if i<13 else 'یادآوری')+'  •  '+fa(i+1)+' از '+fa(len(names))+'\n'+fields[k]+(' (اختیاری)' if k in optional else '')
-        hint=dict(num='شماره چک را با صفرهای ابتدایی بفرستید',amount='مبلغ به ریال، نمونه: ۱۲٬۵۰۰٬۰۰۰',person='نام شخص یا شرکت را بنویسید',issued='تاریخ شمسی؛ نمونه: ۱۴۰۵/۰۷/۰۲',due='تاریخ شمسی؛ نمونه: ۱۴۰۵/۰۸/۱۵',image='از گیره، عکس یا فایل تصویر تا ۱۲ مگابایت بفرستید',sayad='شناسه ۱۶ رقمی را بفرستید',phone='شماره را با ۰۹ شروع کنید',project='نام پروژه را بنویسید',note='توضیحات را در یک پیام بفرستید').get(k,hint)
+        k=names[i];text=('مشخصات چک' if i<4 else 'مبلغ و تاریخ‌ها' if i<8 else 'اطلاعات تکمیلی' if i<len(names)-1 else 'یادآوری')+'  •  '+fa(i+1)+' از '+fa(len(names))+'\n'+fields[k]+(' (اختیاری)' if k in optional else '')
+        hint=dict(num='شماره چک را با صفرهای ابتدایی بفرستید',amount='مبلغ به ریال، نمونه: ۱۲٬۵۰۰٬۰۰۰',person='نام شخص یا شرکت را بنویسید',issued='تاریخ شمسی؛ نمونه: ۱۴۰۵/۰۷/۰۲',due='تاریخ شمسی؛ نمونه: ۱۴۰۵/۰۸/۱۵',image='از گیره، عکس یا فایل تصویر تا ۱۲ مگابایت بفرستید؛ فقط نسخهٔ بهینه ذخیره می‌شود.',sayad='شناسه ۱۶ رقمی را بفرستید',phone='شماره را با ۰۹ شروع کنید',project='نام پروژه را بنویسید',bank='نام بانک را بنویسید؛ مثلاً ملت',note='توضیحات را در یک پیام بفرستید').get(k,hint)
         if k=='person':text+='\nمبلغ: '+money(int(f['amount']))+' ریال'
         text+='\n'+hint
         if k not in choices and k!='image':text+='\nبرای تایپ، آیکون صفحه‌کلید کنار کادر پیام را بزنید.'
@@ -263,7 +263,7 @@ def draft(uid,chat,state,m,action,cb):
         for name,label in fields.items():
             v=f[name];v=money(int(v)).replace(',', '٬') if name=='amount' else ('دارد' if v else '') if name=='image' else v
             text+=label+' : '+(fa(v) or '—')+'\n'
-        rows_=[[b('اصلاح '+fields[names[j]],'edit'+str(j)) for j in (n,n+1)] for n in range(0,len(names),2)]
+        rows_=[[b('اصلاح '+fields[names[j]],'edit'+str(j)) for j in (n,n+1) if j<len(names)] for n in range(0,len(names),2)]
         if d.get('chooser'):
             text='کدام بخش را اصلاح کنیم؟';rows_.append([b('مرور نهایی','review')])
         else:rows_=[[b('ذخیره تغییرات' if d.get('cid') else 'تأیید و ثبت چک','save','success')],[b('✏️ اصلاح اطلاعات','editmenu')]]
@@ -558,7 +558,7 @@ def dispatch(u,chat,m,t):
             return
         if op == "pic":
             with db(uid) as c:
-                b = one(c, "select preview from pics where hash=?", r["pic"])
+                b = one(c, "select coalesce(preview,original) from pics where hash=?", r["pic"])
             if user(uid)['chat']!=chat:return
             return (
                 document(chat, "check.webp", b[0])
@@ -569,7 +569,7 @@ def dispatch(u,chat,m,t):
         return tell(
             chat,
             '🧾 جزئیات چک\n'+line(r)
-            + f"\nصیادی: {fa(r['sayad'])}\nصدور: {fa(r['issued'])} • {r['medium']} • {r['owner']}\nموبایل: {fa(r['phone'])}\nپروژه: {r['project']}\nواگذاری: {r['recipient']}\n{r['note']}",
+            + f"\nبانک: {r['bank'] or '—'}\nصیادی: {fa(r['sayad'])}\nصدور: {fa(r['issued'])} • {r['medium']} • {r['owner']}\nموبایل: {fa(r['phone'])}\nپروژه: {r['project']}\nواگذاری: {r['recipient']}\n{r['note']}",
             pad([btn('📄 فاکتور PDF','pdf:'+cid)]+([btn('🖼 تصویر','pic:'+cid,'success')] if r['pic'] else []),
                 *([[btn('🔢 دریافت شناسه صیادی','number:'+cid)]] if r['sayad'] else []),
                 [btn('مدیریت','manage:menu:'+cid)]+([btn('پیگیری','manage:delay:'+cid)] if r['status']==statuses[0] else []),[btn('دفتر چک','nav:book'),btn('جست‌وجو','nav:search')],parent=crumb or 'nav:book'),
