@@ -235,12 +235,17 @@ def ident():
     return uuid.uuid4().hex
 
 
+class PhotoError(ValueError):pass
+
 def photo(b):
     """One canonical WebP per upload. Never transcode during ordinary backup."""
     try:
-        if not b or len(b)>12*1024**2:raise ValueError()
+        if not b:raise PhotoError('فایل تصویر خالی است؛ عکس را دوباره انتخاب کنید.')
+        if len(b)>12*1024**2:raise PhotoError('حجم تصویر باید حداکثر ۱۲ مگابایت باشد.')
+        if b[4:8]==b'ftyp':raise PhotoError('این عکس فشردهٔ گوشی مستقیماً خوانده نمی‌شود. آن را به JPEG تبدیل کنید.')
         with Image.open(io.BytesIO(b),formats=['JPEG','PNG','WEBP']) as src:
-            if src.width*src.height>24000000 or getattr(src,'is_animated',False):raise ValueError()
+            if src.width*src.height>24000000 or max(src.size)>16000:raise PhotoError('ابعاد تصویر بیش از حد است؛ تصویر را به زیر ۲۴ مگاپیکسل کاهش دهید.')
+            if getattr(src,'is_animated',False):raise PhotoError('تصویر متحرک پشتیبانی نمی‌شود.')
             # Preserve sharp small scans; avoid a second lossy generation on re-upload.
             if (src.format=='WEBP' and max(src.size)<=2400 and not src.has_transparency_data
                 and not any(src.info.get(k) for k in ('exif','xmp','icc_profile'))
@@ -262,8 +267,9 @@ def photo(b):
             result=out.getvalue()
             if len(result)>12*1024**2:raise ValueError()
             return result
+    except PhotoError:raise
     except Exception:
-        raise ValueError('تصویر معتبر PNG، JPG یا WebP تا ۱۲ مگابایت و ۲۴ مگاپیکسل انتخاب کنید.')
+        raise ValueError('فایل خوانده نشد؛ یک عکس سالم JPEG، PNG یا WebP انتخاب کنید.')
 
 
 def store_photo(c,blob):

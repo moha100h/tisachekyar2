@@ -352,7 +352,7 @@ def headers(r):
             r.set_data(gzip400(r.get_data()));r.headers['Content-Encoding']='gzip'
         r.add_etag();r.make_conditional(request)
     if request.endpoint in ('social311','media311') and r.status_code in (200,304):r.headers['Cache-Control']='public, max-age=86400';r.headers['Cross-Origin-Resource-Policy']='cross-origin'
-    if request.endpoint=='static' and r.status_code in (200,304) and request.args.get('v') in ('313','314','315','320','321','322','323','400','410') and request.path.endswith(('.js','.css')):
+    if request.endpoint=='static' and r.status_code in (200,304) and request.args.get('v') in ('313','314','315','320','321','322','323','400','410','411','412') and request.path.endswith(('.js','.css')):
         r.headers['Cache-Control']='public, max-age=31536000, immutable'
     if request.endpoint=='static' and r.status_code in (200,304) and request.path.endswith(('.woff2','.webp')):r.headers['Cache-Control']='public,max-age=604800'
     return r
