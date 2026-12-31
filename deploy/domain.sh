@@ -9,6 +9,7 @@ cmp -s "$conf" "$work/expected" || fail 'Custom site detected. No changes.'
 nginx -t
 units=(tisa tisa@alerts tisa@backup)
 if systemctl is-active --quiet tisa@bot;then units+=(tisa@bot);fi
+if systemctl is-active --quiet tisa@monitor;then units+=(tisa@monitor);fi
 for u in nginx "${units[@]}";do systemctl is-active --quiet "$u" || fail "Check $u";done
 ask_domain required
 dns_check

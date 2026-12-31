@@ -108,7 +108,7 @@ def db(uid=None):
     c.create_function("norm", 1, norm)
     try:
         version = c.execute("pragma user_version").fetchone()[0]
-        if version in (26,27,28):
+        if version in (26,27,28,29):
             pass
         elif version == (25 if uid is None else 23):
             pass
@@ -145,7 +145,7 @@ def db(uid=None):
                     update lookup set value={text('new.')} where cid=new.id; end;
                 insert or ignore into lookup select id,{text('')} from checks;
                 pragma user_version=23; commit;""")
-        if version not in (26,27,28):
+        if version not in (26,27,28,29):
             if uid is None:
                 c.executescript("""begin immediate;
                 create table if not exists sessions(sid text primary key,uid text,dev text,seen int,ver int);
@@ -180,7 +180,7 @@ def db(uid=None):
             create table if not exists follow(cid text primary key references checks(id) on delete cascade,due text,at integer,n integer,muted integer);
             create trigger if not exists reset_follow after update of due,status on checks when new.due!=old.due or new.status!=old.status begin delete from follow where cid=old.id;end;
             commit;""")
-        if version not in (27,28):
+        if version not in (27,28,29):
             indexes = ("""
             create index if not exists checks_summary on checks(kind,status,amount);
             create index if not exists due_reverse on checks(due desc);
@@ -194,7 +194,7 @@ def db(uid=None):
             create index if not exists code_expiry on codes(expires);
             """)
             c.executescript('begin immediate;'+indexes+'pragma user_version=27; commit;')
-        if uid and version!=28:
+        if uid and version not in (28,29):
             c.execute('begin immediate')
             if not any(x[1]=='bank' for x in c.execute('pragma table_info(checks)')):
                 c.execute("alter table checks add column bank text not null default ''")
@@ -208,6 +208,14 @@ def db(uid=None):
             c.execute(f"create trigger search_add after insert on checks begin insert or replace into lookup values(new.id,{expr('new.')}); end")
             c.execute(f"create trigger search_edit after update of {','.join(fields)} on checks begin update lookup set value={expr('new.')} where cid=new.id; end")
             c.execute('pragma user_version=28');c.commit()
+        if uid and version!=29:
+            c.executescript("""begin immediate;
+            create table if not exists pledges(id text primary key,num text,kind text,person text,contract text,reason text,amount integer,issued text,due text,pic text,returned text,receipt text,alarm int,notified text,rev text);
+            create index if not exists due41 on pledges(returned,due);
+            create unique index if not exists active41 on pledges(num,person) where returned='';
+            create table if not exists parts(id text primary key,cid text,amount integer,ts text);
+            create index if not exists part41 on parts(cid);
+            pragma user_version=29;commit;""")
         with c:
             yield c
     finally:
@@ -318,6 +326,7 @@ def save(uid, f, cid=None, image=None, extra=(), drop=(), conn=None, warnings=No
                     raise ValueError('فرم قبلاً ثبت شده و چک دیگر فعال نیست. فهرست را تازه کنید.')
                 return prior[0]
         old = one(c, "select * from checks where id=?", cid)
+        if cid and one(c,'select coalesce(sum(amount),0) from parts where cid=?',cid)[0]>=r['amount']:raise ValueError('مبلغ باید بیشتر از مجموع تسویه‌های جزئی باشد.')
         if cid and (not old or old["rev"] != f.get("rev")):
             raise ValueError("رکورد تغییر کرده است. فهرست را تازه کنید.")
         r.update(
@@ -375,7 +384,7 @@ def save(uid, f, cid=None, image=None, extra=(), drop=(), conn=None, warnings=No
 
 
 def clean(c):
-    c.execute("""delete from pics where not exists(select 1 from checks where pic=pics.hash)
+    c.execute("""delete from pics where not exists(select 1 from pledges where pic=pics.hash or receipt=pics.hash) and not exists(select 1 from checks where pic=pics.hash)
             and not exists(select 1 from files where files.hash=pics.hash)
             and not exists(select 1 from exchanges where json_extract(original,'$.pic')=pics.hash) and not exists(select 1 from trash where json_extract(payload,'$.row.pic')=pics.hash)""")
 
@@ -542,7 +551,8 @@ def invoice_document(rs,brand,receipt=None,trails=(),reasons=False):
 
 
 def archives(uid):
-    return sorted((trial_dir.get() or home).glob(uid + "-*.zip"), reverse=True)
+    if not re.fullmatch('[0-9a-f]{32}',uid):raise ValueError()
+    return sorted((p for p in (trial_dir.get() or home).glob(uid + "-*.zip") if re.fullmatch(uid+r'-[0-9]+\.zip',p.name) and not p.is_symlink()), reverse=True)
 
 
 def zip_enabled(uid):
@@ -567,75 +577,104 @@ def archive_zip(uid,file,write=False):
 
 
 def image_keys(data):
-    return {json.loads(x['original'])['pic'] for x in data.get('exchanges',[]) if json.loads(x['original'])['pic']} | {r['pic'] for r in data['checks'] if r['pic']} | {r['hash'] for r in data.get('files',[])} | {json.loads(r['payload'])['row']['pic'] for r in data.get('trash',[])} - {None}
+    return {x[k] for x in data.get("pledges",[]) for k in ("pic","receipt") if x[k]} | {json.loads(x['original'])['pic'] for x in data.get('exchanges',[]) if json.loads(x['original'])['pic']} | {r['pic'] for r in data['checks'] if r['pic']} | {r['hash'] for r in data.get('files',[])} | {json.loads(r['payload'])['row']['pic'] for r in data.get('trash',[])} - {None}
 
+
+import fcntl,tempfile
+@contextmanager
+def pool_lock(uid):
+    if not re.fullmatch('[0-9a-f]{32}',uid):raise ValueError()
+    folder=home/('pool-'+uid);folder.mkdir(exist_ok=True,mode=0o700)
+    with (folder/'lock').open('a') as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX)
+        yield folder
+
+def manifest(uid,path):
+    with archive_zip(uid,path) as z:
+        raw=z.read('data.json')
+        if not hmac.compare_digest(sign(raw).encode(),z.read('signature')):raise ValueError('امضای نسخه معتبر نیست.')
+        data=json.loads(raw)
+        if data['owner']!=uid:raise ValueError()
+        return raw,{data.get('packed',{}).get(h,h) for h in image_keys(data)},'pool41' in z.namelist()
+
+def chunk(uid,path,h):
+    try:
+        with archive_zip(uid,path) as z:b=z.read(h)
+    except (OSError,KeyError,RuntimeError,pyzipper.BadZipFile) as exc:
+        raise ValueError('فایل تصویر پشتیبان در دسترس نیست یا آسیب دیده است. نسخه دیگری را بررسی کنید.') from exc
+    if digest(b)!=h:raise ValueError('تصویر پشتیبان آسیب دیده است.')
+    return b
+
+def prune_locked(uid,folder):
+    paths=archives(uid);needed=set()
+    for path in paths[:3]:
+        _,keys,pooled=manifest(uid,path)
+        if pooled:
+            for h in keys-needed:
+                chunk(uid,folder/h,h)
+            needed.update(keys)
+        else:
+            for h in keys:chunk(uid,path,h)
+    for path in paths[3:]:path.unlink(missing_ok=True)
+    for p in folder.iterdir():
+        if re.fullmatch('[a-f0-9]{64}|[a-f0-9]{32}\\.tmp',p.name) and p.name not in needed:p.unlink(missing_ok=True)
+
+def export_zip(uid,path):
+    path=Path(path)
+    with pool_lock(uid) as folder:
+        if path not in archives(uid):raise ValueError('این نسخه دیگر موجود نیست.')
+        raw,keys,pooled=manifest(uid,path)
+        if not pooled:return path.open('rb')
+        out=tempfile.TemporaryFile(dir=folder)
+        try:
+            with archive_zip(uid,out,True) as z:
+                z.writestr('data.json',raw);z.writestr('signature',sign(raw))
+                for h in keys:z.writestr(h,chunk(uid,folder/h,h),zipfile.ZIP_STORED)
+            out.seek(0);return out
+        except Exception:out.close();raise
 
 def build_zip(uid,*,safety=False):
-    tmp = home / (ident() + ".tmp")
-    dest = home / (uid + "-" + str(time.time_ns()) + ".zip")
-    try:
-        with (
-            db(uid) as c,
-            archive_zip(uid,tmp,True) as z,
-        ):
-            c.execute("begin")
-            data = {"owner": uid, "v": 1}
-            for table in ["checks", "sent", "files", "trash", "stars", "filters", "exchanges", "options30", "follow", "submissions", "batches"]:
-                data[table] = [
-                    dict(x)
-                    for x in c.execute("select * from " + table + " order by rowid")
-                ]
-            # Revision tokens are regenerated on every restore, never reused.
-            for row in data['checks']:
-                row.pop('rev', None)
-            # Bind both the source key and the stored image digest to the signed manifest.
-            expected=image_keys(data);packed={}
-            if not safety:
-                for h,b in c.execute('select hash,preview from pics where length(original)>length(preview)+1024'):
-                    if h in expected:packed[h]=digest(b)
-                if packed:data.update(v=2,packed=packed)
-            raw = json.dumps(data, ensure_ascii=False, separators=(',',':')).encode()
-            expected = {packed.get(h,h) for h in expected}
-            if len(raw) > 64000000:
-                raise ValueError("حجم داده متنی بیش از ظرفیت بازیابی است؛ پشتیبان کامل سرور تهیه کنید.")
-            prior = archives(uid)
-            if prior:
-                try:
-                    with archive_zip(uid,prior[0]) as prev:
-                        if (
-                            prev.getinfo("data.json").flag_bits & 1 and prev.read("signature") == sign(raw).encode()
-                            and prev.read('data.json') == raw
-                            and sorted(prev.namelist()) == sorted(['data.json','signature',*expected])
-                            and all(digest(prev.read(h)) == h for h in expected)
-                        ):
-                            os.link(prior[0], dest)
-                            for path in archives(uid)[12:]:
-                                path.unlink(missing_ok=True)
-                            return dest
-                except (OSError, KeyError, pyzipper.BadZipFile, zipfile.BadZipFile, RuntimeError, EOFError, zlib.error):
-                    pass
-            z.writestr("data.json", raw)
-            z.writestr("signature", sign(raw))
-            for source in image_keys(data):
-                h=packed.get(source,source)
-                if h not in expected:continue
-                col='preview' if source in packed else 'original'
-                rec=one(c,'select '+col+' from pics where hash=?',source)
-                if not rec:raise ValueError('تصویر پیدا نشد.')
-                b=rec[0]
-                if digest(b) != h: raise ValueError('تصویر اصلی ناسالم است.')
-                expected.remove(h)
-                z.writestr(h, b, zipfile.ZIP_STORED)
-            if expected: raise ValueError('تصویر اصلی پیدا نشد.')
-        tmp.replace(dest)
-        for path in archives(uid)[12:]:
-            path.unlink(missing_ok=True)
-        return dest
-    finally:
-        tmp.unlink(missing_ok=True)
-
+    with pool_lock(uid) as folder:
+        tmp=folder/(ident()+'.tmp');dest=home/(uid+'-'+str(time.time_ns())+'.zip')
+        try:
+            with db(uid) as c:
+                c.execute('begin');data={'owner':uid,'v':1}
+                for table in ['checks','sent','files','trash','stars','filters','exchanges','options30','follow','submissions','batches','pledges','parts']:
+                    data[table]=[dict(x) for x in c.execute('select * from '+table+' order by rowid')]
+                for row in data['checks']:row.pop('rev',None)
+                expected=image_keys(data);packed={}
+                if not safety:
+                    for h,b in c.execute('select hash,preview from pics where length(original)>length(preview)+1024'):
+                        if h in expected:packed[h]=digest(b)
+                    if packed:data.update(v=2,packed=packed)
+                if data['pledges'] or data['parts']:data['v']=3
+                raw=json.dumps(data,ensure_ascii=False,separators=(',',':')).encode()
+                if len(raw)>64000000:raise ValueError('حجم داده بیش از ظرفیت بازیابی است.')
+                for source in expected:
+                    h=packed.get(source,source);target=folder/h
+                    if target.exists():
+                        try:chunk(uid,target,h);continue
+                        except Exception:pass
+                    col='preview' if source in packed else 'original'
+                    b=one(c,'select '+col+' from pics where hash=?',source)[0]
+                    if digest(b)!=h:raise ValueError('تصویر اصلی ناسالم است.')
+                    with archive_zip(uid,tmp,True) as z:z.writestr(h,b,zipfile.ZIP_STORED)
+                    chunk(uid,tmp,h);tmp.replace(target)
+            previous=archives(uid)
+            if previous:
+                try:prior=manifest(uid,previous[0])[0]
+                except Exception:prior=None
+                if prior==raw:
+                    os.link(previous[0],dest);prune_locked(uid,folder);return dest
+            with archive_zip(uid,tmp,True) as z:
+                z.writestr('data.json',raw);z.writestr('signature',sign(raw))
+                if expected:z.writestr('pool41','1')
+            manifest(uid,tmp);tmp.replace(dest);prune_locked(uid,folder);return dest
+        finally:tmp.unlink(missing_ok=True)
 
 def restore(uid, file, protect=False, chat=None):
+    if isinstance(file,(str,Path)) and Path(file).resolve() in archives(uid):
+        with export_zip(uid,Path(file).resolve()) as stream:return restore(uid,stream,protect,chat)
     try:
         with archive_zip(uid,file) as z:
             if (
@@ -647,7 +686,7 @@ def restore(uid, file, protect=False, chat=None):
             if not hmac.compare_digest(sign(raw).encode(), z.read("signature")):
                 raise ValueError()
             data = json.loads(raw)
-            if data["owner"] != uid or data["v"] not in (1,2):
+            if data["owner"] != uid or data["v"] not in (1,2,3):
                 raise ValueError()
             packed=data.get('packed',{})
             originals=image_keys(data)
@@ -673,7 +712,7 @@ def restore(uid, file, protect=False, chat=None):
                 c.execute("delete from submissions")
                 c.execute("delete from batches")
                 c.execute("delete from checks")
-                for t in ("files","trash","stars","filters","exchanges","options30","follow"): c.execute("delete from "+t)
+                for t in ("files","trash","stars","filters","exchanges","options30","follow","pledges","parts"): c.execute("delete from "+t)
                 # Keep byte-identical originals when available in this same account.
                 mapping={};available=set()
                 for h in originals:
@@ -681,6 +720,8 @@ def restore(uid, file, protect=False, chat=None):
                     if local and digest(local[0])==h:available.add(h)
                     else:mapping[h]=packed.get(h,h)
                 def remap(r):r['pic']=mapping.get(r['pic'],r['pic'])
+                for r in data.get('pledges',[]):
+                    remap(r);r['rev']=ident();r['receipt']=mapping.get(r['receipt'],r['receipt'])
                 for r in data['checks']:remap(r)
                 for r in data.get('files',[]):r['hash']=mapping.get(r['hash'],r['hash'])
                 for table,key in [('trash','payload'),('exchanges','original')]:
@@ -701,7 +742,7 @@ def restore(uid, file, protect=False, chat=None):
                             preview=None if max(im.size)<=2400 and not im.info.get('exif') else photo(b)
                     else:preview=photo(b)
                     c.execute('insert or replace into pics values(?,?,?)',(h,b,preview))
-                for table in ["checks", "sent", "files", "trash", "stars", "filters", "exchanges", "options30", "follow", "submissions", "batches"]:
+                for table in ["checks", "sent", "files", "trash", "stars", "filters", "exchanges", "options30", "follow", "submissions", "batches", "pledges", "parts"]:
                     for x in data.get(table,[]):
                         if table == "checks":
                             x["rev"] = ident()
@@ -752,7 +793,7 @@ def audit(uid,event,info=''):
 def sweep(c,cid=None):
     where,args=('ts<=?',(int(time.time())-2592000,)) if cid is None else ('id=?',(cid,))
     if not one(c,'select 1 from trash where '+where,*args):return
-    for t in ('files','stars','submissions'):
+    for t in ('files','stars','submissions','parts'):
         c.execute('delete from '+t+' where cid in(select id from trash where '+where+')',args)
     c.execute('delete from trash where '+where,args)
     clean(c)
@@ -841,6 +882,8 @@ def parent_of(c,cid):
     return one(c,"select e.* from exchanges e,json_each(e.children) j where json_extract(j.value,'$.id')=?",cid)
 
 def exchange(uid,cid,rev,reason,items,ack='',log_event=True):
+    with db(uid) as check:
+        if one(check,'select 1 from parts where cid=?',cid):raise ValueError('چک دارای تسویه جزئی است؛ تعویض مبلغ اسمی مجاز نیست.')
     if not reason.strip() or len(reason)>500 or not 1<=len(items)<=12:raise ValueError('دلیل و یک تا ۱۲ جایگزین لازم است.')
     items=[(data,photo(img) if img is not None else None) for data,img in items]
     with db(uid) as c:

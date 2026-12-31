@@ -379,6 +379,7 @@ document.addEventListener("submit", async (e) => {
       delete: "چک حذف شد.",
     }[op];
     dirty = false;
+    if(op==="new" && window.next41?.(f)){message("ثبت شد؛ تصویر بعدی را بررسی کنید.");return}
     if (!popup.open) {
       location.assign(mount312+"/?sort=latest");
       return;
@@ -415,7 +416,7 @@ document.addEventListener("submit", async (e) => {
     error(explain(err));
   } finally {
     busy = false;
-    b.disabled = false;
+    b.disabled = !!f.elements.image?.disabled && !!f.querySelector(".scan41");
     b.textContent = text;
   }
 });
