@@ -303,6 +303,7 @@ problems={
 
 @app.after_request
 def headers(r):
+    if request.endpoint in ('entry311','public311','robots311','map311','guide320') or getattr(g,'pub',False):studio.robot_hit(r.status_code)
     r.headers.update(
         {
             "Cache-Control": "private, no-store",
@@ -333,19 +334,24 @@ def headers(r):
         r.headers['X-Robots-Tag']='noindex, nofollow, noarchive'
     if not getattr(g,'pub',False) or r.status_code!=200:
         if request.endpoint not in ('static','media311','social311','robots311','map311','key320','guide320'):r.headers['X-Robots-Tag']='noindex, nofollow, noarchive'
-    if getattr(g,'pub',False) and r.status_code==200:
+    if getattr(g,'entered_demo',False):
+        r.set_cookie('tisaTrial',studio.sign('trial:'+request.cookies.get('tisaOrigin','')),httponly=True,samesite='Lax',secure=base.startswith('https:') or request.is_secure,max_age=1800)
+    if getattr(g,'completed_signup',False):
+        for cookie in ('tisaOrigin','tisaTrial'):r.delete_cookie(cookie)
+    if (getattr(g,'pub',False) or request.endpoint in ('map311','guide320','robots311')) and r.status_code==200:
         r.vary.add('Cookie')
         r.vary.add('Accept-Encoding')
         if request.endpoint!='index' and not request.cookies:r.headers['Cache-Control']='public, max-age=0, must-revalidate'
-        if request.method=='GET' and request.accept_encodings['br'] and len(r.get_data())>1500:
+        encoding=request.accept_encodings.best_match(['br','gzip','identity'])
+        if encoding=='br' and len(r.get_data())>1500:
             import brotli
             r.set_data(compress320(r.get_data()));r.headers['Content-Encoding']='br'
-        elif request.method=='GET' and request.accept_encodings['gzip'] and len(r.get_data())>1500:
+        elif encoding=='gzip' and len(r.get_data())>1500:
             import gzip
-            r.set_data(gzip.compress(r.get_data(),compresslevel=4,mtime=0));r.headers['Content-Encoding']='gzip'
+            r.set_data(gzip400(r.get_data()));r.headers['Content-Encoding']='gzip'
         r.add_etag();r.make_conditional(request)
-    if request.endpoint in ('social311','media311') and r.status_code==200:r.headers['Cache-Control']='public, max-age=86400'
-    if request.endpoint=='static' and r.status_code in (200,304) and request.args.get('v') in ('313','314','315','320','321','322','323') and request.path.endswith(('.js','.css')):
+    if request.endpoint in ('social311','media311') and r.status_code in (200,304):r.headers['Cache-Control']='public, max-age=86400';r.headers['Cross-Origin-Resource-Policy']='cross-origin'
+    if request.endpoint=='static' and r.status_code in (200,304) and request.args.get('v') in ('313','314','315','320','321','322','323','400') and request.path.endswith(('.js','.css')):
         r.headers['Cache-Control']='public, max-age=31536000, immutable'
     if request.endpoint=='static' and r.status_code in (200,304) and request.path.endswith(('.woff2','.webp')):r.headers['Cache-Control']='public,max-age=604800'
     return r
@@ -491,7 +497,7 @@ def auth(mode):
         if not valid:
             flash("کد اشتباه یا منقضی است؛ در صورت نیاز کد تازه بگیرید.")
             return redirect("/verify")
-        if purpose=="signup":studio.stat("تأیید ایمیل")
+        if purpose=="signup":studio.stat("تأیید ایمیل");studio.track("member",new_id)
         session.clear()
         flash("رمز ثبت شد. اکنون وارد شوید.")
         return redirect("/login")
@@ -579,7 +585,7 @@ def callback():
             )
             u = one(c, "select * from users where sub=?", sub)
             c.execute("insert into onboarding values(?)", (u["id"],))
-            studio.stat("عضویت گوگل")
+            studio.stat("عضویت گوگل");studio.track("member",u["id"])
     return login(u)
 
 
@@ -725,7 +731,7 @@ def edit(cid):
             saved=save(uid,request.form,cid,pic,prepared_extra=extras,drop=request.form.getlist('drop'),conn=con,warnings=warn,prepared=prepared)
             verify_review(uid,warn,request.form.get('ack'),dict(data={k:v for k,v in request.form.items() if k!='ack'},pic=digest(pic or b''),extras=list(map(digest,extras))))
             if cid:clean(con)
-        if not cid and not showcase.active():studio.stat('اولین ثبت تکی وب',uid)
+        if not cid and not showcase.active():studio.stat('اولین ثبت تکی وب',uid);studio.track('first',uid)
         audit(g.u['id'],'ویرایش چک' if cid else 'ثبت چک',saved)
         return {"id": saved} if ajax() else redirect("/check/" + saved)
     with db(g.u["id"]) as c:
@@ -1119,6 +1125,7 @@ def batch():
                 save(uid,f,conn=c,warnings=warn,prepared=picture.read() if picture else None)
             except ValueError as e:raise ValueError('ردیف '+fa(i)+' • '+str(e))
         verify_review(uid,warn,request.form.get('ack'),dict(rows=records,pics=hashes))
+    if not showcase.active():studio.track('first',uid)
     audit(uid,'ثبت گروهی',str(len(records)));return {'ok':True,'count':len(records)}
 
 
@@ -1256,7 +1263,11 @@ def renew(cid):
     audit(uid,'تمدید سررسید',cid);return dict(id=cid,msg='موعد جدید ثبت شد.')
 
 import studio,functools,brotli
-@functools.lru_cache(80)
+@functools.lru_cache(96)
+def gzip400(body):
+    import gzip
+    return gzip.compress(body,compresslevel=4,mtime=0)
+@functools.lru_cache(128)
 def compress320(body):return brotli.compress(body,quality=4)
 @functools.lru_cache(64)
 def static322(name,encoding):

@@ -146,6 +146,7 @@ def dashboard(c, items):
         )
     return dict(
         live=data,
+        auto=[(s,links+articles) for s in ROUTES if s in data for articles,links in [next_reads(c,s,data,targets(c,s,data))]],
         metrics=metrics,
         ready=eligible(host),
         suggestions=list(suggest(c, data)),
@@ -181,6 +182,8 @@ def sync(m, now):
         status = {}
         for k, v in pages.items():
             deps = [(r["key"], r["title"]) for r in targets(c, k, pages)]
+            if k=='academy':
+                deps+=[(s,d['title'],d['desc'],d['category']) for s,d in pages.items() if d.get('lesson')]
             if k in ("home", "faq", "blog"):
                 deps += [
                     (s, d["title"], d["desc"])
@@ -394,3 +397,74 @@ def loop():
                     except Exception:
                         pass
         time.sleep(90)
+
+
+def upgrade(c,rows,now):
+    from academy import library
+    extra=library(rows)
+    rows.update(extra)
+    c.execute('create table if not exists visits(d text,source text,page text,event text,n integer,primary key(d,source,page,event))')
+    c.execute('create table if not exists robots(d text,name text,status integer,n integer,last integer,primary key(d,name,status))')
+    c.execute('create table if not exists attribution(h text primary key,d text,source text,page text,expires integer)')
+    c.execute('create index if not exists expiry_attribution on attribution(expires)')
+    c.execute('create index if not exists vitals_names on vitals(name,at)')
+    for action in ['insert','update','delete']:
+        c.execute(f'create trigger if not exists touch_{action} after {action} on decision begin update render_version set v=v+1; end')
+    if not pref(c,'library1'):
+        for k,v in extra.items():
+            if not c.execute('select 1 from links where src=?',(k,)).fetchone():
+                c.execute('insert or ignore into pages values(?,?,?,?,1)',(k,json.dumps(v,ensure_ascii=False),now,now))
+        save(c,'library1','1')
+
+ROUTES={
+ 'check-reminder':'telegram-bot tools/due tools/calendar blog/late-alert blog/reminders blog/week-plan',
+ 'telegram-bot':'check-reminder guide blog/telegram blog/late-alert blog/backups',
+ 'print-reports':'tools/minutes tools/receipt blog/project-proof blog/customer-report blog/audit-book',
+ 'check-management':'guide tools/calendar blog/start blog/first blog/exchange',
+ 'backup-info':'trust guide blog/restore-check blog/backups blog/photos',
+ 'tools/ras':'tools/weighted tools/gap blog/weighted-date blog/monthly-dates',
+ 'tools/weighted':'tools/ras tools/gap blog/weighted-date',
+ 'tools/words':'tools/convert blog/amount blog/units-check',
+ 'tools/installments':'tools/months blog/installment-rest blog/monthly-dates blog/sale-plan',
+ 'tools/calendar':'check-reminder blog/cash-gap blog/week-plan',
+ 'tools/due':'check-reminder telegram-bot blog/late-alert blog/overdue'}
+
+def next_reads(c,k,items,picks):
+    if k not in items:return [],[]
+    p=items[k]; exclude={k,'demo','home','academy','blog','tools'}|{x['key'] for x in picks}
+    exclude.update(r[0] for r in c.execute('select dst from decision where src=? and approved=0',(k,)))
+    if p.get('hub'):exclude.update(['learn/'+p['hub'],'tools/'+p.get('tool','')])
+    def terms(x):
+        text=' '.join(x.get(n,'') for n in ['title','category','tags','focus']).replace('ي','ی').replace('ك','ک')
+        return set(re.findall('[آ-ی]{3,}',text))-set('چک‌های های برای مدیریت چکها روش چگونه چرا ثبت بدون کنیم است های'.split())
+    words=terms(p); preferred=ROUTES.get(k,'').split()
+    ranked=[]
+    for s,x in public(items).items():
+        if s in exclude:continue
+        if x['kind']!='post' and s not in preferred:continue
+        score=(100-preferred.index(s)) if s in preferred else 0
+        if x['kind']=='post':
+            score+=4*len(words&terms(x))+6*bool(p.get('category') and p['category']==x['category'])
+            if p.get('hub') and p['hub']==x.get('hub'):score+=2
+            if k=='tools/'+x.get('tool',''):score+=7
+        if score:ranked.append((-score,s))
+    ordered=[items[s] for _,s in sorted(ranked)]
+    return [x for x in ordered if x['kind']=='post'][:3],[x for x in ordered if x['kind']!='post'][:3]
+
+SOURCES=('گوگل','بینگ','ChatGPT','Gemini','Perplexity','Copilot','Claude','تلگرام','اینستاگرام','مستقیم و سایر')
+BOTS=('OAI-SearchBot','Googlebot','bingbot','PerplexityBot','ChatGPT-User','GPTBot','Claude-SearchBot','ClaudeBot','facebookexternalhit','TelegramBot')
+
+def crawler(ua):
+    u=ua[:512].lower()
+    return next((b for b in BOTS if b.lower() in u),'سایر ربات‌ها' if re.search('bot|spider|crawler|headless|preview|slurp',u) else '')
+
+def summary(c,since):
+    result={'source':{},'page':{},'sum':{},'bots':[], 'start':pref(c,'started')}
+    for s,p,e,n in c.execute('select source,page,event,sum(n) from visits where d>=? group by source,page,event',(since,)):
+        s=SOURCES[int(s)]
+        for line in (result['sum'],result['source'].setdefault(s,{}),result['page'].setdefault(p,{})):
+            line[e]=line.get(e,0)+n
+    for group in ('source','page'):
+        result[group]=sorted(result[group].items(),key=lambda x:(-x[1].get('member',0),-x[1].get('entry',0)))
+    result['bots']=c.execute('select name,sum(n),sum(case when status>=400 then n else 0 end),max(last) from robots where d>=? group by name order by sum(n) desc',(since,)).fetchall()
+    return result

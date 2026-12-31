@@ -202,6 +202,9 @@ def draft(uid,chat,state,m,action,cb):
                     cid=save(uid,f,d.get('cid'),prepared=prepared,conn=book,warnings=warn)
                     verify_review(uid,warn,d.get('ack'),f);clean(book)
                 con.execute('update users set mode=null where id=?',(uid,))
+            if not d.get('cid'):
+                import studio
+                studio.track('first',uid)
             views.pop(old,None);audit(uid,'ویرایش از تلگرام' if d.get('cid') else 'ثبت چک از تلگرام',cid)
             return tell(chat,'✅ ثبت شد\n'+line(get(uid,cid)),pad([btn('مشاهده چک','show:'+cid),btn('فاکتور PDF','pdf:'+cid)]))
         if cmd=='editmenu' and not k:d['chooser']=True

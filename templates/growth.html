@@ -1,0 +1,23 @@
+{% set ai=view=='discovery' %}{% set counts=insights.sum %}
+<div class="between"><h1>{{'هوش مصنوعی و خزنده‌ها' if ai else 'مرکز رشد'}}</h1>{{period(view)}}</div>
+<div class="period">از {{fa(since)}} تا امروز · آغاز سنجش جدید: {{fa(insights.start)}}</div>
+{% macro report(items,by_page=false) %}
+<div class="rows40"><div class="r40 labels40"><b>{{'صفحه ورود' if by_page else 'منبع'}}</b><span>ورود</span><span>دمو</span><span>عضویت</span><span>فعال</span><span>تبدیل</span></div>
+{% for label,v in items if not ai or label in ['Gemini','ChatGPT','Claude','Copilot','Perplexity'] %}
+<div class="r40">{% if by_page and label in pages %}<a href="{{path311(label)}}">{{pages[label].title}}</a>{% else %}<bdi>{{label}}</bdi>{% endif %}
+{% for e,title in [('entry','ورود'),('demo','دمو'),('member','عضویت'),('first','فعال')] %}<span><small>{{title}}</small>{{fa(v.get(e,0))}}</span>{% endfor %}<span><small>تبدیل</small>{{fa((100*v.get('member',0)/v.entry)|round(1))+'٪' if v.get('entry') else '—'}}</span></div>
+{% else %}<p>در این بازه ورودی قابل انتساب ثبت نشده است.</p>{% endfor %}</div>
+{% endmacro %}
+{% if not ai %}
+<div class="path40">{% for key,label in [('entry','ورود به سایت'),('demo','شروع دمو'),('member','عضویت موفق'),('first','اولین ثبت چک')] %}<div>{{label}}<strong>{{fa(counts.get(key,0))}}</strong><progress aria-label="{{label}}" max="{{[counts.get('entry',1),counts.get(key,0)]|max}}" value="{{counts.get(key,0)}}"></progress></div>{% endfor %}</div>
+<p class="note40">عضویت پس از شروع دمو: <b>{{fa(counts.get('afterdemo',0))}}</b> از {{fa(counts.get('demo',0))}} شروع منتسب</p>
+<div class="quick40">{% for link,t in [('?view=seo#performance','عملکرد گوگل'),('?view=seo#indexing','ایندکس و Bing'),('?view=seo#health','سلامت سئو'),('?view=seo#suggest','پیوندهای داخلی'),('/academy','دانشنامه'),('/tools','ابزارهای رایگان')] %}<a href="{{link}}">{{t}} {{ico('chevron-left')}}</a>{% endfor %}</div>
+{% endif %}
+<section class="box"><h2>{{'ورودی قابل تشخیص از دستیارها' if ai else 'عملکرد منابع ورودی'}}</h2>{{report(insights.source)}}
+<p class="note40">مبنای هر ردیف، اولین صفحه عمومی در بازه ۳۰ دقیقه‌ای مرورگر و منبع ارجاع یا UTM است. دمو اختیاری است. تبدیل = عضویت تقسیم بر ورود. فعال یعنی نخستین ثبت تکی، گروهی یا تلگرامی تا هفت روز پس از عضویت منتسب. رویدادها به روز ورود برمی‌گردند. آمار تقریبی است؛ بدون کوکی یا ارجاع ممکن است انتساب ناقص باشد.</p></section>
+{% if ai %}
+<section class="box"><h2>درخواست‌های خزنده‌ها</h2><p class="note40">نام اعلامی مرورگر، بدون احراز هویت شبکه؛ نه مدرک ایندکس یا استناد. فقط درخواست‌های رسیده به برنامه شمارش می‌شوند. مسدودی قبل از سرور در این جدول نیست.</p>
+<div class="scroll"><table><thead><tr><th>نام اعلامی</th><th>درخواست</th><th>خطا</th><th>آخرین مراجعه</th></tr></thead><tbody>{% for bot,n,errors,last in insights.bots %}<tr><td>{{bot}}</td><td>{{fa(n)}}</td><td>{{fa(errors)}}</td><td><bdi dir="ltr">{{fa(date311(last))}}</bdi></td></tr>{% else %}<tr><td colspan="4">درخواستی دیده نشده است.</td></tr>{% endfor %}</tbody></table></div></section>
+<section class="box"><h2>بررسی دسترسی و استنادها</h2><p>سیاست فعلی برنامه دسترسی به صفحات عمومی را مجاز می‌داند. Google-Extended نام یک سیاست است، نه یک خزنده مستقل. پاسخ‌های دارای ارجاع گوگل لزوماً از جست‌وجوی عادی قابل تفکیک نیستند.</p>
+<div class="quick40">{% for href,label in [('/robots.txt','دستور خزنده‌ها'),('/sitemap.xml','نقشه سایت'),('/llms.txt','راهنمای متنی'),('https://www.bing.com/webmasters/','گزارش AI در بینگ'),('https://search.google.com/search-console/','سرچ کنسول'),('https://dash.cloudflare.com/','رویدادهای کلادفلر')] %}<a href="{{href}}" rel="noopener" target="_blank">{{label}} {{ico('arrow-up-right')}}</a>{% endfor %}</div></section>
+{% else %}<section class="box"><h2>صفحات جذب کاربر</h2><p class="note40">مرتب‌شده بر اساس عضویت و سپس تعداد ورود</p>{{report(insights.page,true)}}</section>{% endif %}
