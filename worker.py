@@ -16,7 +16,6 @@ tabs={'📚 دفتر چک':'book','📅 سررسیدها':'dates','📊 گزار
 keyboard={'keyboard':[
     [dict(text='➕ ثبت چک',style='success'),dict(text='📚 دفتر چک',style='primary')],
     [dict(text='🔎 جست‌وجو'),dict(text='📅 سررسیدها')],
-    [dict(text='📷 اسکن چک')],
     [dict(text='📊 گزارش‌ها'),dict(text='⚙️ حساب و راهنما')]],
     'resize_keyboard':True,'is_persistent':True,'input_field_placeholder':'نام شخص، شماره چک یا پروژه'}
 commands={'daily':'گزارش روزانه','pdf':'فاکتور PDF','stats':'گزارش','backup':'/backup','disconnect':'قطع اتصال','help':'/help','find':'جستجو','sayad':'جستجوی صیادی'}
@@ -219,12 +218,10 @@ def draft(uid,chat,state,m,action,cb):
         elif cmd=='input' and not k:raise ValueError('از منوی پایین، ثبت یا اصلاح را انتخاب کنید.')
         elif cmd!='open' and k:
             v=t
-            if cmd=='accept' and d.get('scanned') and f.get(k):v=f[k]
             if cmd=='skip' and k in optional:v=''
             elif k in choices:
                 if not cmd.startswith('pick'):raise ValueError('یکی از دکمه‌های منوی پایین را انتخاب کنید.')
                 v=choices[k][int(cmd[4:])]
-            elif k=='image' and cmd=='accept':v=f[k]
             elif k=='image':
                 file=(m.get('photo') or [m.get('document',{})])[-1]
                 if not file.get('file_id') or file.get('file_size',0)>12582912:raise ValueError('عکس یا فایل تصویری تا ۱۲ مگابایت بفرستید.')
@@ -263,7 +260,6 @@ def draft(uid,chat,state,m,action,cb):
         if k=='image':text+='\nبرای حفظ کیفیت، ارسال به شکل فایل را انتخاب کنید.'
         if k in choices:rows_.append([b(x,'pick'+str(j)) for j,x in enumerate(choices[k])])
         if k in ('issued','due'):rows_.append([b('امروز • '+fa(today()),'today')])
-        if d.get('scanned') and f.get(k) and k not in choices:rows_.append([b('استفاده از '+('عکس ارسالی' if k=='image' else f[k][:50]),'accept','success')])
         if k in optional:rows_.append([b('بدون '+fields[k],'skip')])
     else:
         text='مرور نهایی • هنوز ثبت نشده\n'
@@ -274,7 +270,7 @@ def draft(uid,chat,state,m,action,cb):
         if d.get('chooser'):
             text='کدام بخش را اصلاح کنیم؟';rows_.append([b('مرور نهایی','review')])
         else:rows_=[[b('ذخیره تغییرات' if d.get('cid') else 'تأیید و ثبت چک','save','success')],[b('✏️ اصلاح اطلاعات','editmenu')]]
-    if i==names.index('sayad') and not d.get('edit') and not d.get('scanned'):rows_.append([b('عبور از همه موارد اختیاری','fast')])
+    if i==names.index('sayad') and not d.get('edit'):rows_.append([b('عبور از همه موارد اختیاری','fast')])
     rows_.append(([b('قبلی','back')] if i and k else [])+[b('انصراف','stop','danger')])
     return tell(chat,error+text,pad(*rows_,wizard=True,hint=hint))
 
@@ -519,21 +515,7 @@ def dispatch(u,chat,m,t):
         if t in tabs or t in ('/backup','/help') or (t.startswith('/') and t!='/new'):
             return retry(chat,'ثبت چک هنوز تمام نشده؛ ادامه دهید یا /cancel بفرستید.')
         return draft(uid,chat,mode,m,action,bool(action))
-    if not mode and t=='📷 اسکن چک':return tell(chat,'تصویر چک را به شکل عکس یا فایل JPG، PNG یا WebP در همین گفتگو ارسال کنید. برای خوانایی بهتر، فایل اصلی را بفرستید.')
-    if not mode and (m.get('photo') or m.get('document')):
-        from smart import scan
-        file=(m.get('photo') or [m.get('document')])[-1]
-        if file.get('file_size',0)>12582912 or file.get('mime_type','image/jpeg') not in ('image/jpeg','image/webp','image/png'):return tell(chat,'تصویر تا ۱۲ مگابایت بفرستید.')
-        try:x=scan(uid,fetch_photo(file['file_id']))
-        except ValueError as exc:return tell(chat,str(exc))
-        except Exception:return tell(chat,'دریافت تصویر انجام نشد. دوباره تلاش کنید.')
-        if user(uid)['chat']!=chat:return
-        f={k:'' for k in fields};f.update({k:v for k,v in x['values'].items() if x['votes'][k]>1 or (k in ('num','bank') and x['scores'][k]>=65)});f.update(image=file['file_id'],status=statuses[0],submission=ident(),alarm=choices['alarm'][0])
-        key=remember(uid,chat,'draft',dict(i=0,last=0,f=f,scanned=True))
-        with db() as c:
-            if not c.execute('update users set mode=? where id=? and chat=? and mode is null',('draft:'+key,uid,chat)).rowcount:return
-        tell(chat,'اسکن چندمرحله‌ای • ارقام و تاریخ را با اصل مقایسه کنید.\n'+x['warning']+'\n'+'\n'.join(x['labels'][k]+' : '+v+(' • چند خوانش' if x['votes'][k]>1 else ' • تک‌خوانش؛ بررسی کنید') for k,v in x['values'].items()),None)
-        return draft(uid,chat,'draft:'+key,m,'add:'+key+':open',True)
+    if not mode and (m.get('photo') or m.get('document')):return tell(chat,'برای ثبت دستی، «➕ ثبت چک» را بزنید و عکس را در مرحلهٔ تصویر بفرستید. برای بازیابی، ابتدا از منوی پشتیبان‌گیری اقدام کنید.')
     if not action and not t and mode in ('گزارش روزانه','جستجوی صیادی'):return retry(chat,'لطفاً به‌جای فایل، عدد را به‌صورت متن بفرستید.')
     if t in ('/new','ثبت چک','➕ ثبت چک'):return draft(uid,chat,mode,m,'',False)
     if not action and (t.startswith(('تأیید جایگزینی','تأیید قطع','تأیید و ثبت چک')) or t==BACK):

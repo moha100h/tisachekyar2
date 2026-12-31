@@ -79,7 +79,7 @@ if [[ -n $domain ]];then dns_check;fi
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a
 echo '[1/6] Installing packages'
 apt-get -o Acquire::Retries=3 update
-apt-get -o Acquire::Retries=3 install -y --no-install-recommends tesseract-ocr tesseract-ocr-fas tesseract-ocr-eng python3 python3-venv nginx certbot ca-certificates openssl curl tzdata libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0 fontconfig fonts-dejavu-core util-linux
+apt-get -o Acquire::Retries=3 install -y --no-install-recommends python3 python3-venv nginx certbot ca-certificates openssl curl tzdata libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0 fontconfig fonts-dejavu-core util-linux
 if ! systemctl is-active --quiet tisa; then
  python3 -c 'import socket; socket.socket().bind(("127.0.0.1",8724))' || fail 'Port 8724 busy.'
 fi

@@ -270,7 +270,6 @@ document.addEventListener("change", (e) => {
 });
 function validate(f) {
   const data = new FormData(f);
-  window.scanPayload411?.(f,data);
   if(f.dataset.save==='swap'){
     let remaining=BigInt($('#balance30',f).dataset.total),size=0;
     for(const n of data.getAll('row')){
@@ -380,7 +379,6 @@ document.addEventListener("submit", async (e) => {
       delete: "چک حذف شد.",
     }[op];
     dirty = false;
-    if(op==="new" && window.next41?.(f)){message("ثبت شد؛ تصویر بعدی را بررسی کنید.");return}
     if (!popup.open) {
       location.assign(mount312+"/?sort=latest");
       return;
@@ -417,7 +415,7 @@ document.addEventListener("submit", async (e) => {
     error(explain(err));
   } finally {
     busy = false;
-    b.disabled = !!f.elements.image?.disabled && !!f.querySelector(".scan41");
+    b.disabled = false;
     b.textContent = text;
   }
 });
