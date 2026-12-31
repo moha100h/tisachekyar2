@@ -1,7 +1,7 @@
 from pathlib import Path
 import tarfile, io, base64, hashlib, gzip, os
 os.chdir(Path(__file__).resolve().parent.parent)
-items='app.py core.py worker.py restore_cli.py studio.py showcase.py content.py academy.py growth.py requirements.txt templates static deploy/setup.sh deploy/unit deploy/preflight.py deploy/upgrade.sh deploy/common.sh deploy/domain.sh'.split()
+items='app.py core.py worker.py restore_cli.py studio.py showcase.py content.py academy.py growth.py smart.py monitor.py requirements.txt templates static deploy/setup.sh deploy/unit deploy/preflight.py deploy/upgrade.sh deploy/common.sh deploy/domain.sh'.split()
 b=io.BytesIO()
 def normal(t):
     assert t.isdir() or t.isfile()

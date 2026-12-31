@@ -32,7 +32,7 @@ def smoke():
         assert core.pdf(core.rows(uid,{})).startswith(b'%PDF')
         assert app.app.test_client().get('/login',base_url=os.environ['BASE_URL']).status_code==200
         client=app.app.test_client()
-        for path in ('/', '/blog','/guide','/studio','/demo','/sitemap.xml','/robots.txt','/llms.txt','/tools','/tools/ras','/academy','/blog/cash-gap','/social/academy.jpg','/learn/accounting','/blog/weighted-date'):
+        for path in ('/', '/blog','/download','/download/calendar','/guide','/studio','/demo','/sitemap.xml','/robots.txt','/llms.txt','/tools','/tools/ras','/academy','/blog/cash-gap','/social/academy.jpg','/learn/accounting','/blog/weighted-date'):
             assert client.get(path,base_url=os.environ['BASE_URL']).status_code==200,path
         demo=client.get('/demo',base_url=os.environ['BASE_URL'])
         assert b'trialbar' in demo.data and b'/demo/check/new' in demo.data
@@ -42,11 +42,13 @@ def smoke():
         assert b'sitePanel' in client.get('/features',base_url=os.environ['BASE_URL']).data
         assert b'trialbar' not in client.get('/',base_url=os.environ['BASE_URL']).data
         assert 'noindex' in client.get('/studio',base_url=os.environ['BASE_URL']).headers['X-Robots-Tag']
-        for name in ('hub','exchanges','swap','renew'):
+        import monitor,smart,subprocess
+        assert {'fas','eng'}<=set(subprocess.check_output(['tesseract','--list-langs'],text=True).split())
+        for name in ('pledges','monitor','hub','exchanges','swap','renew'):
             app.app.jinja_env.get_template(name+'.html')
         routes={r.rule for r in app.app.url_map.iter_rules()}
         assert {'/exchanges','/check/<cid>/renew','/check/<cid>/swap'}<=routes
-        assert 'v=323' in (core.root/'templates/base.html').read_text()
+        assert 'v=410' in (core.root/'templates/base.html').read_text()
         print('SQLite, WebP, restore, PDF, exchange routes and login OK')
 
 if __name__=='__main__':

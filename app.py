@@ -275,6 +275,7 @@ def before():
             abort(400)
     if g.u:
         uid=g.u['id']
+        if request.endpoint=='download':rate('zipdownload:'+uid,8,60)
         if request.endpoint=='change':rate('password:'+uid,8,600)
         if request.endpoint=='exchanges' and 'pdf' in request.args:
             rate('bill:'+uid,12,60)
@@ -351,7 +352,7 @@ def headers(r):
             r.set_data(gzip400(r.get_data()));r.headers['Content-Encoding']='gzip'
         r.add_etag();r.make_conditional(request)
     if request.endpoint in ('social311','media311') and r.status_code in (200,304):r.headers['Cache-Control']='public, max-age=86400';r.headers['Cross-Origin-Resource-Policy']='cross-origin'
-    if request.endpoint=='static' and r.status_code in (200,304) and request.args.get('v') in ('313','314','315','320','321','322','323','400') and request.path.endswith(('.js','.css')):
+    if request.endpoint=='static' and r.status_code in (200,304) and request.args.get('v') in ('313','314','315','320','321','322','323','400','410') and request.path.endswith(('.js','.css')):
         r.headers['Cache-Control']='public, max-age=31536000, immutable'
     if request.endpoint=='static' and r.status_code in (200,304) and request.path.endswith(('.woff2','.webp')):r.headers['Cache-Control']='public,max-age=604800'
     return r
@@ -359,6 +360,7 @@ def headers(r):
 
 @app.errorhandler(ValueError)
 def fail(e):
+    if request.endpoint=="pledges":flash(str(e));return redirect("/pledges")
     if ajax():
         return {"error": str(e)}, 422
     flash(str(e))
@@ -756,7 +758,8 @@ def detail(cid):
     r=find(cid)
     with db(g.u['id']) as c:
         parent=parent_of(c,cid);follow=one(c,'select * from follow where cid=?',cid)
-    return render_template('detail.html',r=r,trails=change_trails(g.u['id'],[r]),parent=parent,follow=follow,when=follow_time(follow))
+        parts=c.execute('select * from parts where cid=? order by rowid',(cid,)).fetchall()
+    return render_template('detail.html',parts=parts,r=r,trails=change_trails(g.u['id'],[r]),parent=parent,follow=follow,when=follow_time(follow))
 
 
 @app.post("/delete/<cid>")
@@ -953,7 +956,7 @@ def unlink():
 def make():
     archive=backup(g.u["id"])
     audit(g.u["id"],"ساخت پشتیبان")
-    return send_file(archive, as_attachment=True)
+    return send_file(export_zip(g.u["id"],archive),download_name=archive.name, as_attachment=True)
 
 
 @app.get("/archive/<name>")
@@ -964,7 +967,7 @@ def download(name):
     ):
         abort(404)
     audit(g.u["id"],"دانلود پشتیبان")
-    return send_file(home / name, as_attachment=True)
+    return send_file(export_zip(g.u["id"],home/name),download_name=name, as_attachment=True)
 
 
 @app.post("/restore")
@@ -1276,3 +1279,6 @@ def static322(name,encoding):
     blob=brotli.compress(source,quality=5) if encoding=='br' else gzip.compress(source,compresslevel=5,mtime=0)
     return blob,digest(blob)
 landing311=studio.bind(app,bot_name,rate)
+
+import smart
+smart.bind(app)

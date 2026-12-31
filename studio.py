@@ -100,6 +100,8 @@ def init():
 
         growth.migrate(c, rows, utc())
         growth.upgrade(c,rows,utc())
+        for slug in ['download',*forms41]:
+            c.execute('insert or ignore into pages values(?,?,?,?,1)',(slug,dump(rows[slug]),utc(),utc()))
         if not growth.pref(c,"started"):growth.save(c,"started",day())
 
 
@@ -418,7 +420,7 @@ def render_page(k, preview=False):
     trail = (
         ["home"]
         + (
-            ["tools"]
+            ["download"] if k.startswith("download/") else ["tools"]
             if k.startswith("tools/")
             else (
                 ["academy"] if p.get("lesson") else ["blog"]
@@ -443,13 +445,17 @@ def render_page(k, preview=False):
                 ],
             }
         )
+    if k=='download':schema.append({'@type':'ItemList','itemListElement':[{'@type':'ListItem','position':i+1,'url':site+path(a),'name':items[a]['title']} for i,a in enumerate(forms41) if a in items]})
+    if k in forms41:
+        slug,fmt,title,cols=forms41[k]
+        schema.append({'@type':'DigitalDocument','name':title,'inLanguage':'fa-IR','url':url,'encoding':{'@type':'MediaObject','contentUrl':site+'/static/tisa-'+slug+'.'+fmt,'encodingFormat':'application/pdf' if fmt=='pdf' else 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}})
     lessons=[x for x in posts if x.get('lesson')]
     if k=='academy':
         schema.append({'@type':'ItemList','itemListElement':[{'@type':'ListItem','position':i+1,'url':site+path(a['key']),'name':a['title']} for i,a in enumerate(lessons)]})
     return render_template(
         "public.html",
         **locals(),
-        tools=growth.TOOLS,
+        forms41=forms41,tools=growth.TOOLS,
         hubs=growth.HUBS,
         topics=topics,
         nav=nav,
@@ -560,6 +566,7 @@ def bind(app, bot, limit):
                     (k == "home" and v["kind"] in ["post", "faq", "job"])
                     or (k in ("blog","academy") and v["kind"] == "post")
                     or (k == "faq" and v["kind"] == "faq")
+                    or (k == "download" and s.startswith("download/"))
                     or (k == "tools" and s.startswith("tools/"))
                     or (k.startswith("learn/") and v.get("hub") == k[6:])
                     or (k in ("about", "trust", "privacy", "contact") and s == "home")
@@ -898,6 +905,9 @@ def console(limit):
         for src1, dest in links.items():
             if dest not in pages or not 0 < pages[dest]["at"] <= utc():
                 flags.append((src1, "مقصد منتشر نشده"))
+        if view=='monitor' and admin:
+            import monitor
+            panel41=monitor.dashboard()
         sources=growth.SOURCES
         insights=growth.summary(c,since) if admin and view in ('growth','discovery') else None
         seo320 = growth.dashboard(c, docs(c)) if admin and view == "seo" else None

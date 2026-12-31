@@ -25,7 +25,13 @@ fi
 units=(tisa tisa@alerts tisa@backup)
 if systemctl is-active --quiet tisa@bot; then units+=(tisa@bot); elif systemctl is-enabled --quiet tisa@bot; then fail 'Enabled bot is not running. Check it first.'; fi
 for unit in nginx "${units[@]}"; do systemctl is-active --quiet "$unit" || fail "Service not running: $unit"; done
-if [[ -f $appdir/.release ]] && [[ $(cat "$appdir/.release") == "$hash" ]]; then echo 'Already up to date: 4.0.0'; exit 0; fi
+if [[ -f $appdir/.release ]] && [[ $(cat "$appdir/.release") == "$hash" ]]; then echo 'Already up to date: 4.1.0'; exit 0; fi
+if ! command -v tesseract >/dev/null || ! tesseract --list-langs 2>/dev/null | grep -qx fas || ! tesseract --list-langs 2>/dev/null | grep -qx eng; then
+ export DEBIAN_FRONTEND=noninteractive
+ apt-get -o Acquire::Retries=3 update
+ apt-get -o Acquire::Retries=3 install -y --no-install-recommends tesseract-ocr tesseract-ocr-fas tesseract-ocr-eng
+fi
+if systemctl is-enabled --quiet tisa@monitor; then units+=(tisa@monitor); fi
 umask 077
 install -d -m 700 "$vault"
 stamp=$(date -u +%Y%m%dT%H%M%SZ)-$$
@@ -64,7 +70,7 @@ if (( deps )); then
  "$next/venv/bin/python" -m pip check
  umask 077
 fi
-cp -a app.py core.py worker.py restore_cli.py studio.py showcase.py content.py academy.py growth.py templates static requirements.txt deploy/preflight.py "$next/"
+cp -a app.py core.py worker.py restore_cli.py studio.py showcase.py content.py academy.py growth.py smart.py monitor.py templates static requirements.txt deploy/preflight.py "$next/"
 printf '%s\n' "$hash" >"$next/.release"
 (cd "$next" && runuser -u tisa -- env BASE_URL="$url" PYTHONDONTWRITEBYTECODE=1 "$next/venv/bin/python" preflight.py --offline)
 printf '[2/4] Offline snapshot: %s\n' "$snap"
@@ -95,7 +101,10 @@ for f in app.js style.css tools.js public.css; do
  cmp -s response "static/$f" || fail "Unexpected content: $f"
 done
 for unit in nginx "${units[@]}"; do systemctl is-active --quiet "$unit" || fail "Service check failed: $unit"; done
+if [[ " ${units[*]} " != *" tisa@monitor "* ]]; then
+ systemctl enable --now tisa@monitor && systemctl is-active --quiet tisa@monitor || { systemctl disable --now tisa@monitor || true; fail 'Monitor failed'; }
+fi
 committed=1
 rm -rf -- "$old"
-echo "TISA CHECKYAR 4.0.0 OK: $url"
+echo "TISA CHECKYAR 4.1.0 OK: $url"
 echo "Private offline backup: $snap/full.tar"

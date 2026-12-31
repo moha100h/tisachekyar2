@@ -79,7 +79,7 @@ if [[ -n $domain ]];then dns_check;fi
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a
 echo '[1/6] Installing packages'
 apt-get -o Acquire::Retries=3 update
-apt-get -o Acquire::Retries=3 install -y --no-install-recommends python3 python3-venv nginx certbot ca-certificates openssl curl tzdata libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0 fontconfig fonts-dejavu-core util-linux
+apt-get -o Acquire::Retries=3 install -y --no-install-recommends tesseract-ocr tesseract-ocr-fas tesseract-ocr-eng python3 python3-venv nginx certbot ca-certificates openssl curl tzdata libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0 fontconfig fonts-dejavu-core util-linux
 if ! systemctl is-active --quiet tisa; then
  python3 -c 'import socket; socket.socket().bind(("127.0.0.1",8724))' || fail 'Port 8724 busy.'
 fi
@@ -87,7 +87,7 @@ echo '[2/6] Preparing application and Python environment'
 id tisa >/dev/null 2>&1 || useradd -r -d "$data" -s /usr/sbin/nologin -U tisa
 install -d -m 700 -o tisa -g tisa "$data"
 install -d -m 755 "$appdir"
-cp -r core.py app.py worker.py restore_cli.py studio.py showcase.py content.py academy.py growth.py requirements.txt templates static deploy/preflight.py "$appdir/"
+cp -r core.py app.py worker.py restore_cli.py studio.py showcase.py content.py academy.py growth.py smart.py monitor.py requirements.txt templates static deploy/preflight.py "$appdir/"
 python3 -m venv "$appdir/venv"
 py=$appdir/venv/bin/python
 "$py" -m pip install --disable-pip-version-check --retries 4 --timeout 60 -q -r requirements.txt
@@ -112,7 +112,7 @@ echo '[4/6] Starting services'
 install -m 644 deploy/unit /etc/systemd/system/tisa@.service
 sed -e 's|^ExecStart=.*|ExecStart=/opt/tisa/venv/bin/gunicorn -w 2 --timeout 300 --bind 127.0.0.1:8724 app:app|' -e 's/Checkyar %i/Checkyar Web/' deploy/unit >/etc/systemd/system/tisa.service
 systemctl daemon-reload
-units=(tisa tisa@backup tisa@alerts)
+units=(tisa tisa@backup tisa@alerts tisa@monitor)
 if [[ $bot == yes ]]; then units+=(tisa@bot); else systemctl disable --now tisa@bot || true; fi
 for unit in "${units[@]}"; do systemctl enable "$unit"; systemctl restart "$unit"; done
 curl -fsS --noproxy '*' --max-time 10 --retry 8 --retry-connrefused -H "Host: $host" http://127.0.0.1:8724/login >"$work/login"
