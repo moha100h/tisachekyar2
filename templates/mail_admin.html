@@ -1,0 +1,26 @@
+{% set m=mail_panel %}{% macro auth421(op) %}{{csrf(op)}}<input type="hidden" name="rev" value="{{m.rev}}"><label>رمز ورود مدیر تیسا<input name="adminpw" required type="password" maxlength="160" autocomplete="current-password" dir="ltr"></label>{% endmacro %}
+<div class="oauth420 mail421">
+<header class="between"><h1>ایمیل سامانه</h1><b class="status420 {{'yes' if m.sender}}">{{'تنظیمات پنل' if m.custom else 'تنظیمات نصب' if m.sender else 'بدون فرستنده'}}</b></header>
+{% if m.note %}<p role="status">{{m.note}}</p>{% endif %}
+<section class="box"><h2>فرستندهٔ فعلی</h2><div class="between"><strong dir="ltr">{{m.sender or '—'}}</strong><bdi dir="ltr">{{m.host}} : {{m.port}}</bdi></div><small>کدهای ثبت‌نام، ورود دومرحله‌ای، بازیابی، خوش‌آمدگویی و هشدارها از این مسیر ارسال می‌شوند. تا تأیید فرستندهٔ جدید، تنظیم فعلی تغییر نمی‌کند.</small></section>
+<div class="grid420"><div>
+{% if m.draft %}<section class="box verify421"><h2>تأیید فرستندهٔ پیشنهادی</h2><strong dir="ltr">{{m.draft}}</strong><code dir="ltr">{{m.server}} : {{m.port2}}</code>
+{% if m.pending %}<form method="post"><label>کد شش‌رقمی ایمیل • اعتبار ۱۰ دقیقه<input name="code" inputmode="numeric" maxlength="6" required autocomplete="one-time-code" dir="ltr"></label>{{auth421('publish')}}<button class="btn gold">تأیید و فعال‌سازی</button></form>{% endif %}
+<details {{'open' if not m.pending}}><summary>{{'ارسال دوباره پس از ۲ دقیقه' if m.pending else 'آزمایش اتصال و دریافت کد'}}</summary><form method="post">{{auth421('probe')}}<button class="btn gold">ارسال کد به فرستنده</button></form></details>
+<details><summary>حذف پیش‌نویس</summary><form method="post">{{auth421('discard')}}<button class="btn">حذف پیش‌نویس</button></form></details></section>{% endif %}
+<section class="box"><h2>{{'جایگزینی پیش‌نویس' if m.draft else 'ثبت فرستندهٔ جدید'}}</h2>
+<form method="post" id="sender421"><label>نشانی ایمیل فرستنده<input name="sender" dir="ltr" type="email" required placeholder="name@gmail.com" autocomplete="off"></label>
+<label>نام کاربری SMTP<input name="user" required dir="ltr" autocomplete="off" placeholder="name@gmail.com"></label>
+<label>میزبان SMTP<input name="host" required dir="ltr" value="smtp.gmail.com" autocapitalize="none" spellcheck="false"></label>
+<label>نوع اتصال و پورت<select name="port" dir="ltr"><option value="587">STARTTLS · 587</option><option value="465">SSL/TLS · 465</option></select></label>
+<label>رمز برنامه یا رمز SMTP<input type="password" name="password" dir="ltr" autocomplete="new-password" required maxlength="512"></label>
+{{auth421('stage')}}<button class="btn gold">ذخیرهٔ پیش‌نویس</button><small>رمز SMTP روی سرور رمزگذاری می‌شود و دوباره نمایش داده نمی‌شود.</small></form></section></div>
+<div><section class="box"><h2>راهنمای اتصال Gmail</h2><ol><li>وارد حساب جیمیل فرستنده شوید و <a target="_blank" rel="noopener noreferrer" href="https://myaccount.google.com/signinoptions/two-step-verification">تأیید دومرحله‌ای</a> را روشن کنید.</li>
+<li>در <a target="_blank" rel="noopener noreferrer" href="https://myaccount.google.com/apppasswords">رمزهای برنامه</a> نام Tisa را وارد کنید و یک رمز بسازید. این رمز فقط یک بار نمایش داده می‌شود.</li>
+<li>ایمیل کامل را در «نشانی» و «نام کاربری» وارد کنید. میزبان و پورت پیش‌فرض را تغییر ندهید.</li>
+<li>رمز ۱۶ نویسه‌ای را در «رمز برنامه» بگذارید، نه رمز اصلی جیمیل. در کادر آخر رمز مدیر تیسا را وارد و پیش‌نویس را ذخیره کنید.</li>
+<li>ارسال کد را بزنید. کد صندوق فرستنده را همراه رمز مدیر وارد و فعال کنید. سپس بازیابی رمز را با یک حساب آزمایشی بررسی کنید.</li></ol>
+<details><summary>رمز برنامه نمایش داده نمی‌شود؟</summary><p>بعضی حساب‌های سازمانی، حساب‌های دارای حفاظت پیشرفته یا تأیید فقط با کلید امنیتی این گزینه را ندارند. تغییر رمز اصلی گوگل هم رمز برنامه را باطل می‌کند. <a href="https://support.google.com/accounts/answer/185833" target="_blank" rel="noopener noreferrer">راهنمای گوگل</a></p></details>
+<details><summary>ایمیل دامنه یا سرویس دیگر</summary><p>ابتدا صندوق قابل دریافت و ارسال را در سرویس خود بسازید. نام میزبان را بدون https:// و پورت، نام کاربری و رمز SMTP را مطابق راهنمای سرویس وارد کنید. نشانی باید مجوز ارسال داشته باشد. رکوردهای SPF، DKIM و DMARC را طبق راهنمای همان سرویس در DNS تنظیم کنید.</p></details>
+<details><summary>اگر کد نرسید</summary><p>هرزنامه، ظرفیت صندوق، دسترسی خروجی سرور، پورت و مجوز ارسال را بررسی کنید. پس از دو دقیقه کد تازه بگیرید. کد قبلی با ارسال جدید یا پنج تلاش اشتباه غیرفعال می‌شود.</p></details></section>
+{% if m.custom and m.fallback %}<section class="box"><details><summary>بازگشت به تنظیمات زمان نصب</summary><p>این گزینه پیش‌نویس را با تنظیمات <bdi>{{m.fallback}}</bdi> جایگزین می‌کند. فعال‌سازی نیاز به دریافت کد دارد.</p><form method="post">{{auth421('restore')}}<button class="btn">آماده‌سازی تنظیمات قبلی</button></form></details></section>{% endif %}</div></div></div>

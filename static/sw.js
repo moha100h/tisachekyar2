@@ -1,4 +1,4 @@
-const cache='tisa-420-1',assets=['/static/style.css?v=420','/static/pro.css?v=420','/static/app.js?v=420','/static/client.js?v=420','/static/icons.svg','/static/wave.svg','/static/icon192.png','/static/Regular.woff2','/static/Bold.woff2'];
+const cache='tisa-421-1',assets=['/static/style.css?v=421','/static/pro.css?v=421','/static/app.js?v=421','/static/client.js?v=421','/static/icons.svg','/static/wave.svg','/static/icon192.png','/static/Regular.woff2','/static/Bold.woff2'];
 self.oninstall=e=>e.waitUntil(caches.open(cache).then(c=>c.addAll(assets)));
 self.onmessage=e=>{if(e.data==='activate')self.skipWaiting()};
 self.onactivate=e=>e.waitUntil(caches.keys().then(names=>Promise.all(names.filter(n=>n.startsWith('tisa-')&&n!==cache).map(n=>caches.delete(n)))).then(()=>clients.claim()));
