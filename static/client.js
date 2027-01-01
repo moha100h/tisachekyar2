@@ -23,7 +23,7 @@ function amounts(){
 }
 const small='صفر یک دو سه چهار پنج شش هفت هشت نه ده یازده دوازده سیزده چهارده پانزده شانزده هفده هجده نوزده'.split(' '),tens='- - بیست سی چهل پنجاه شصت هفتاد هشتاد نود'.split(' '),hundreds='- صد دویست سیصد چهارصد پانصد ششصد هفتصد هشتصد نهصد'.split(' '),powers=['','هزار','میلیون','میلیارد','تریلیون','کوادریلیون'];
 function words(el){let s=clean(el.value),out=[];if(/^\d{1,18}$/.test(s))for(let i=0;s.length;i++,s=s.slice(0,-3)){let n=Number(s.slice(-3));if(!n)continue;let a=[];if(n>=100)a.push(hundreds[Math.floor(n/100)]);n%=100;if(n>=20){a.push(tens[Math.floor(n/10)]);n%=10}if(n)a.push(small[n]);out.unshift((a.join(' و ')+' '+powers[i]).trim())}el.parentElement.querySelector('.letters').textContent=out.length?out.join(' و ')+' ریال':''}
-amounts();new MutationObserver(ms=>{if(ms.some(m=>[...m.addedNodes].some(n=>n.nodeType===1&&(n.matches('[data-amt],[data-unit],input[name=amount]')||n.querySelector('[data-amt],[data-unit],input[name=amount]')))))amounts()}).observe(document.body,{subtree:true,childList:true});
+if(!$('#mask'))amounts();new MutationObserver(ms=>{if(ms.some(m=>[...m.addedNodes].some(n=>n.nodeType===1&&(n.matches('[data-amt],[data-unit],input[name=amount]')||n.querySelector('[data-amt],[data-unit],input[name=amount]')))))amounts()}).observe(document.body,{subtree:true,childList:true});
 document.addEventListener('input',e=>{if(e.target.name==='amount')words(e.target)});
 function eye(notify=false){
  const button=$('#mask');if(!button)return;
@@ -60,7 +60,7 @@ document.addEventListener('click',async e=>{
  const d=b.dataset;
  if(d.pass)await key(b);
  if(d.push)await push(d.push==='yes');
- if('code'in d){await post('/security',{op:'code'});message('کد تأیید به ایمیل ارسال شد. اعتبار: ۵ دقیقه.')}
+ if('code'in d){await post('/security',{op:'code'});message('کد تأیید به ایمیل ارسال شد. اعتبار: ۵ دقیقه. اگر پیام نرسید، پوشهٔ هرزنامه (Spam / Junk) را بررسی کنید.')}
  if(d.op&&confirm(b.textContent+'؟')){b.form.elements.op.value=d.op;b.form.requestSubmit()}
  if(d.copy){await navigator.clipboard.writeText(d.copy);feedback('شناسه کپی شد.')}
  if(d.share&&mount312&&!d.share.startsWith("نمونه آزمایشی تیسا"))d.share='نمونه آزمایشی تیسا • فاقد اعتبار مالی\n'+d.share;

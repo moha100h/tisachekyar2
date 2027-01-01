@@ -25,7 +25,7 @@ fi
 units=(tisa tisa@alerts tisa@backup)
 if systemctl is-active --quiet tisa@bot; then units+=(tisa@bot); elif systemctl is-enabled --quiet tisa@bot; then fail 'Enabled bot is not running. Check it first.'; fi
 for unit in nginx "${units[@]}"; do systemctl is-active --quiet "$unit" || fail "Service not running: $unit"; done
-if [[ -f $appdir/.release ]] && [[ $(cat "$appdir/.release") == "$hash" ]]; then echo 'Already up to date: 4.2.1'; exit 0; fi
+if [[ -f $appdir/.release ]] && [[ $(cat "$appdir/.release") == "$hash" ]]; then echo 'Already up to date: 4.2.2'; exit 0; fi
 if systemctl is-enabled --quiet tisa@monitor; then units+=(tisa@monitor); fi
 umask 077
 install -d -m 700 "$vault"
@@ -91,7 +91,7 @@ for path in tools/ras sitemap.xml llms.txt; do
  curl -q "${tls[@]}" -fsS --noproxy '*' --max-time 12 --resolve "$host:443:127.0.0.1" "$url/$path" >response
  grep -q 'tools/ras' response || fail "Missing growth route: $path"
 done
-for f in app.js style.css tools.js public.css; do
+for f in app.js style.css tools.js public.css access422.css access422.js Regular422.woff2 Bold422.woff2; do
  curl -q "${tls[@]}" -fsS --noproxy '*' --max-time 10 --resolve "$host:443:127.0.0.1" "$url/static/$f" >response
  cmp -s response "static/$f" || fail "Unexpected content: $f"
 done
@@ -101,5 +101,5 @@ if [[ " ${units[*]} " != *" tisa@monitor "* ]]; then
 fi
 committed=1
 rm -rf -- "$old"
-echo "TISA CHECKYAR 4.2.1 OK: $url"
+echo "TISA CHECKYAR 4.2.2 OK: $url"
 echo "Private offline backup: $snap/full.tar"

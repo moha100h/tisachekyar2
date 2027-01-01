@@ -92,7 +92,7 @@ def login(u,verified=False,via_google=False):
     if known!=marker:
         result.set_cookie('tisaDevice',marker,max_age=7776000,httponly=True,secure=base.startswith('https:'),samesite='Lax')
         try:
-            if env('SMTP_HOST') or mailing.active()['host']:sendmail(u['email'],stamp(),'device')
+            if env('SMTP_HOST') or mailing.active()['host']:sendmail(u['email'],stamp(),'device',queue_uid=uid)
         except Exception:audit(uid,'ارسال هشدار ورود ناموفق بود')
     return result
 
@@ -347,7 +347,7 @@ def headers(r):
             r.set_data(gzip400(r.get_data()));r.headers['Content-Encoding']='gzip'
         r.add_etag();r.make_conditional(request)
     if request.endpoint in ('social311','media311') and r.status_code in (200,304):r.headers['Cache-Control']='public, max-age=86400';r.headers['Cross-Origin-Resource-Policy']='cross-origin'
-    if request.endpoint=='static' and r.status_code in (200,304) and request.args.get('v') in ('313','314','315','320','321','322','323','400','410','411','412','413','414','420') and request.path.endswith(('.js','.css')):
+    if request.endpoint=='static' and r.status_code in (200,304) and request.args.get('v') in ('313','314','315','320','321','322','323','400','410','411','412','413','414','420','421','422') and request.path.endswith(('.js','.css')):
         r.headers['Cache-Control']='public, max-age=31536000, immutable'
     if request.endpoint=='static' and r.status_code in (200,304) and request.path.endswith(('.woff2','.webp')):r.headers['Cache-Control']='public,max-age=604800'
     return r
@@ -384,7 +384,7 @@ def rate(key,n,period):
         abort(body)
 
 
-def sendmail(email, code, mode="signup"):
+def sendmail(email, code, mode="signup", *, queue_uid=None):
     msg = EmailMessage()
     msg["To"] = email
 
@@ -408,6 +408,9 @@ def sendmail(email, code, mode="signup"):
         expiry="۵" if mode=="security" else "۱۰"
         msg.set_content(f"چک‌یار تیسا • {purpose}\nکد یک‌بارمصرف: {code}\nاعتبار: {expiry} دقیقه. کد را در اختیار کسی نگذارید. اگر درخواست نداده‌اید، پیام را نادیده بگیرید.")
         msg.add_alternative(render_template('security_email.html', purpose=purpose, code=code,expiry=expiry), subtype='html')
+    if mode=='device' and queue_uid:
+        try:return mailing.notify(queue_uid,msg)
+        except Exception:app.logger.warning('Device queue unavailable; using direct delivery')
     mailing.deliver(msg)
 
 
@@ -434,6 +437,15 @@ def existing_account():
 
 
 # Local challenge, bound to the CSRF session and exact form. No answer in cookies.
+from functools import lru_cache as memo422
+@memo422(maxsize=270)
+def glyph422(n,size,color):
+    from PIL import ImageDraw,ImageFont
+    layer=Image.new('RGBA',(90,90))
+    font=ImageFont.truetype(str(root/'static/Vazirmatn-Bold.ttf'),size)
+    ImageDraw.Draw(layer).text((45,45),n,font=font,anchor='mm',fill=color)
+    return layer
+
 def cap_png(digits):
     from PIL import ImageDraw,ImageFont
     import base64,math
@@ -442,13 +454,11 @@ def cap_png(digits):
         y=rand.randrange(96);wave=rand.uniform(18,55)
         d.line([(x,y+14*math.sin(x/wave)) for x in range(300)],fill=rand.choice(['#ddd2bb','#d3d8df','#e3d7bf']),width=2)
     for i,n in enumerate(digits):
-        layer=Image.new('RGBA',(90,90));p=ImageDraw.Draw(layer)
-        font=ImageFont.truetype(str(root/'static/Vazirmatn-Bold.ttf'),rand.randint(61,69))
-        p.text((45,45),n,font=font,anchor='mm',fill=rand.choice(['#20252e','#604418','#173d43']))
+        layer=glyph422(n,rand.randint(61,69),rand.choice(['#20252e','#604418','#173d43']))
         layer=layer.rotate(rand.randint(-16,16),resample=Image.Resampling.BICUBIC)
         im.paste(layer,(i*54-3+rand.randint(-4,4),rand.randint(3,10)),layer)
     d.line([(x,rand.uniform(-1,1)+49+15*math.sin(x/44)) for x in range(300)],fill='#aa8b55',width=2)
-    buf=io.BytesIO();im.save(buf,'PNG');return 'data:image/png;base64,'+base64.b64encode(buf.getvalue()).decode()
+    buf=io.BytesIO();im.quantize(64,method=Image.Quantize.FASTOCTREE).save(buf,'PNG',compress_level=3);return 'data:image/png;base64,'+base64.b64encode(buf.getvalue()).decode()
 
 def cap_key(mode,nonce):
     return sign(f"captcha-v1:{session['csrf']}:{mode}:{nonce}".encode())
