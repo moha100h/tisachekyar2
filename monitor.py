@@ -118,7 +118,7 @@ def sample():
     try:
         start=time.monotonic()
         with closing(http.client.HTTPConnection('127.0.0.1',8724,timeout=6)) as conn:
-            conn.request('GET','/login',headers={'Host':host or 'localhost','X-Forwarded-Proto':urlsplit(env('BASE_URL','')).scheme or 'http','User-Agent':'TisaMonitor/4.1.3','DNT':'1'})
+            conn.request('GET','/login',headers={'Host':host or 'localhost','X-Forwarded-Proto':urlsplit(env('BASE_URL','')).scheme or 'http','User-Agent':'TisaMonitor/4.1.4','DNT':'1'})
             r=conn.getresponse();body=r.read(512000)
             if r.status!=200:fault=f'کد پاسخ HTTP {r.status}'
             elif 'ورود به حساب'.encode() not in body:fault='محتوای صفحهٔ ورود شناخته نشد'
