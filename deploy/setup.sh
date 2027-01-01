@@ -70,8 +70,7 @@ else
  GOOGLE_ID= GOOGLE_SECRET=
  if [[ -n $domain ]];then
   echo "Google redirect URI: https://$host/google/callback"
-  IFS= read -rp 'Google OAuth client ID (اختیاری): ' GOOGLE_ID
-  if [[ -n $GOOGLE_ID ]];then until [[ -n $GOOGLE_SECRET ]];do IFS= read -rsp 'Google OAuth secret: ' GOOGLE_SECRET;echo;done;fi
+  echo "Configure optional Google sign-in after installation: https://$host/studio?view=google"
  fi
  (umask 077;for field in "${fields[@]}";do printf '%s\0' "${!field}";done >"$answers.tmp";mv "$answers.tmp" "$answers")
 fi

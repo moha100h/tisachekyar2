@@ -702,3 +702,4 @@ if(mount312){
   }catch(e){status.textContent=e.message||'اتصال را بررسی کنید.'}finally{btn.disabled=false}
  });
 });
+;{const a=document.querySelector('[data-login420]');if(a){a.onclick=e=>{if(a.ariaBusy==='true'){e.preventDefault();return}if(e.ctrlKey||e.metaKey||e.shiftKey)return;a.ariaBusy='true';a.querySelector('span').textContent='در حال اتصال…'};addEventListener('pageshow',()=>{a.ariaBusy='false';a.querySelector('span').textContent='ادامه با گوگل'})}}
