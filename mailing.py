@@ -1,6 +1,6 @@
 import os, re, time, json, base64, hashlib, hmac, secrets, ssl, smtplib, logging
 from email.message import EmailMessage
-from email.utils import formataddr, make_msgid
+from email.utils import formataddr, make_msgid, formatdate
 from cryptography.fernet import Fernet
 from flask import session, abort, redirect, render_template
 from werkzeug.security import check_password_hash
@@ -34,6 +34,8 @@ def store(c,slot,cfg):
 
 def deliver(msg,cfg=None):
     if cfg is None:cfg=active()
+    if not msg.get('Date'):msg['Date']=formatdate(usegmt=True)
+    if not msg.get('Auto-Submitted'):msg['Auto-Submitted']='auto-generated'
     msg['From']=formataddr(('چک‌یار تیسا',cfg['from']))
     msg['Message-ID']=make_msgid(domain=cfg['from'].split('@')[-1])
     port=int(cfg['port']);ctx=ssl.create_default_context();host=cfg['host']
@@ -120,9 +122,36 @@ def process():
     with core.db() as c:c.execute('delete from greetings where uid=?',(uid,))
     return True
 
+def notify(uid,msg):
+    payload=vault().encrypt(json.dumps([uid,msg['To'].__str__(),msg['Subject'].__str__(),msg.get_body(('plain',)).get_content(),msg.get_body(('html',)).get_content()]).encode())
+    with core.db() as c:
+        c.execute('insert into notices422(uid,payload,due) values(?,?,?)',(uid,payload,int(time.time())))
+
+def send_notice():
+    now=int(time.time())
+    with core.db() as c:
+        item=c.execute('select n.id,n.uid,n.payload,n.tries,u.email from notices422 n join users u on n.uid=u.id where n.due<=? order by n.due limit 1',(now,)).fetchone()
+        if not item:return False
+        key,uid,blob,tries,email=item
+        if not c.execute('update notices422 set tries=tries+1,due=? where id=? and tries=? and due<=?',(now+600,key,tries,now)).rowcount:return False
+    try:
+        owner,recipient,title,text,html=json.loads(vault().decrypt(blob))
+        if (owner,recipient)==(uid,email):
+            msg=EmailMessage();msg['To']=email;msg['Subject']=title
+            msg.set_content(text);msg.add_alternative(html,subtype='html');deliver(msg)
+    except Exception as err:
+        log.warning('Device notice attempt %d: %s',tries+1,type(err).__name__)
+        if tries<2:
+            with core.db() as c:c.execute('update notices422 set due=? where id=?',(now+(60,300)[tries],key))
+            return True
+        core.audit(uid,'ارسال هشدار ورود ناموفق بود')
+    with core.db() as c:c.execute('delete from notices422 where id=?',(key,))
+    return True
+
 def loop():
     while True:
         try:
-            if process():continue
+            sent=send_notice()
+            if process() or sent:continue
         except Exception as err:log.warning('Welcome queue: %s',type(err).__name__)
-        time.sleep(8)
+        time.sleep(3)
