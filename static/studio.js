@@ -13,3 +13,4 @@ if(q('#seoSwitch')){
  tabs.forEach(t=>t.onclick=()=>{history.replaceState(null,'','#'+t.dataset.open);showTab()});addEventListener('hashchange',showTab);showTab();
 }
 if(q('#compose')){let dirty=false;const form=q('#compose');form.addEventListener('input',()=>dirty=true);form.addEventListener('submit',()=>dirty=false);window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=''}});for(const field of form.querySelectorAll('[name=seo],textarea[name=desc]')){const read=document.createElement('small');field.after(read);const update=()=>read.textContent=field.value.length.toLocaleString('fa-IR')+' نویسه';field.addEventListener('input',update);update()}}
+;const copier420=q('#copy420');if(copier420)copier420.onclick=async()=>{try{await navigator.clipboard.writeText(q('#callback420').textContent);copier420.textContent='نشانی کپی شد'}catch{copier420.textContent='متن بالا را دستی کپی کنید'}};

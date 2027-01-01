@@ -1,0 +1,25 @@
+{% set o=oauth_panel %}
+{% macro access(action,proof=true) %}{{csrf(action)}}<input type="hidden" name="rev" value="{{o.rev}}">{% if proof %}<label>رمز مدیر تیسا<input type="password" name="adminpw" required maxlength="160" dir="ltr" autocomplete="current-password"></label>{% endif %}{% endmacro %}
+<div class="oauth420">
+<header class="between"><h1>ورود و ثبت‌نام با گوگل</h1><b class="status420 {{'yes' if o.active and o.valid}}">{{'فعال' if o.active and o.valid else 'غیرفعال'}} · <bdi>{{o.aid}}</bdi></b></header>
+{% if o.note %}<p role="status">{{o.note}}</p>{% endif %}
+{% if o.locked %}<p role="alert">کلید سرور با اطلاعات ذخیره‌شده سازگار نیست. پیش از تغییر، نسخه پشتیبان کلید را بررسی کنید.</p>{% endif %}
+{% if not o.valid %}<p role="alert">ابتدا BASE_URL سرور را با دامنه و HTTPS معتبر تنظیم کنید.</p>{% endif %}
+<div class="grid420"><section class="box"><h2>۱. تنظیمات کنسول گوگل</h2>
+<p>در <a href="https://console.cloud.google.com/auth/overview" target="_blank" rel="noopener noreferrer">Google Auth Platform</a> یک پروژه بسازید. در Branding نام «چک‌یار تیسا» و ایمیل پشتیبانی را بنویسید. مخاطب را <b>External</b> انتخاب کنید.</p>
+{% for title,val in [('دامنهٔ مجاز',o.url.removeprefix('https://')),('صفحه اصلی',o.url),('حریم خصوصی',o.url+'/privacy'),('شرایط استفاده',o.url+'/terms')] %}<small>{{title}}</small><code dir="ltr">{{val}}</code>{% endfor %}
+<p>در <a href="https://console.cloud.google.com/auth/clients" target="_blank" rel="noopener noreferrer">Clients</a> گزینهٔ Create Client و سپس Web application را انتخاب کنید. در Authorized redirect URIs دقیقاً نشانی زیر را بدون اسلش پایانی بگذارید.</p>
+<code id="callback420" dir="ltr">{{o.url}}/google/callback</code><button type="button" id="copy420" class="btn">کپی نشانی بازگشت</button>
+<p>فقط دسترسی‌های <bdi>openid email</bdi> لازم است. به Gmail، درایو یا کلید Search Console نیازی نیست.</p></section>
+<div><section class="box"><h2>۲. کلیدهای اتصال</h2><p>کلیدها را از همان کلاینت وب بگیرید. ذخیرهٔ پیش‌نویس، ورود فعلی را تغییر نمی‌دهد.</p>
+<form method="post" autocomplete="off"><label>شناسه · Client ID<input name="client" dir="ltr" maxlength="210" placeholder="…apps.googleusercontent.com" required spellcheck="false" autocapitalize="off"></label>
+<label>کلید محرمانه · Client Secret<input type="password" name="secret" required dir="ltr" autocomplete="new-password" maxlength="256"></label>
+{{access('stage')}}<button class="btn gold" {{'disabled' if not o.valid}}>ذخیرهٔ پیش‌نویس</button></form><small>کلید روی سرور رمزگذاری می‌شود و دوباره نمایش داده نخواهد شد.</small></section>
+<section class="box"><h2>۳. آزمایش و فعال‌سازی</h2>
+{% if o.draft %}<p>شناسهٔ آزمایشی: <bdi>{{o.did}}</bdi></p><form method="post">{{access('probe',false)}}<button class="btn gold">آزمایش با حساب گوگل</button></form>
+{% if o.passed %}<p>اتصال در {{fa(o.when)}} تأیید شد. تا ۳۰ دقیقه فرصت دارید. پیش از انتشار عمومی، وضعیت Audience را در گوگل روی In production بگذارید و الزامات تأیید برند را بررسی کنید.</p><form method="post" data-confirm="ورود کاربران با این کلاینت فعال شود؟">{{access('publish')}}{{submit('فعال‌سازی برای کاربران')}}</form>{% endif %}
+<details><summary>حذف پیش‌نویس</summary><form method="post">{{access('discard')}}{{submit('حذف پیش‌نویس')}}</form></details>
+{% else %}<p>پس از ذخیره، با حساب گوگل خودتان آزمایش کنید. آزمایش، حساب کاربری نمی‌سازد و نشست مدیریت را تغییر نمی‌دهد.</p>{% endif %}
+{% if o.active %}<details><summary>توقف ورود با گوگل</summary><p>{{fa(o.counts[1][1])}} حساب متصل رمز مستقل ندارند. ابتدا دسترسی به بازیابی ایمیلی را بررسی کنید. پیش‌نویس فعلی با کلید فعال جایگزین می‌شود.</p><form method="post" data-confirm="ورود با گوگل متوقف شود؟">{{access('pause')}}{{submit('توقف ورود')}}</form></details>{% endif %}</section></div></div>
+<section class="box"><h2>آمار اتصال · {{fa(o.percent)}}٪ حساب‌ها متصل‌اند</h2><div class="numbers420">{% for label,n in o.counts %}<div>{{label}}<strong>{{fa(n)}}</strong></div>{% endfor %}</div><small>دو عدد نخست وضعیت فعلی‌اند؛ عضویت‌ها از آمار ثبت‌شده و ورودها و خطاهای تأیید از این نسخه به بعد هستند.</small></section>
+<section class="box"><details><summary>اگر اتصال برقرار نشد چه کنم؟</summary><p><bdi>redirect_uri_mismatch</bdi> یعنی نشانی بازگشت دقیقاً یکسان نیست. در صورت خطای کلید، شناسه و رمز را از یک کلاینت وب دوباره ثبت کنید. اگر صفحهٔ گوگل باز نشد، دسترسی شبکه را بررسی کنید. برای درخواست منقضی‌شده، با همان مرورگر و در یک تب طی پنج دقیقه دوباره آزمایش کنید.</p><p>اگر ایمیل از قبل عضو است، کاربر باید با رمز وارد شود و از تنظیمات حساب، گوگل را متصل کند. انتشار در کنسول گوگل و فعال‌سازی تیسا دو مرحلهٔ جدا هستند.</p></details></section></div>

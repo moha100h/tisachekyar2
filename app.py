@@ -36,16 +36,7 @@ if base:
     from urllib.parse import urlsplit
 
     app.config["TRUSTED_HOSTS"] = [urlsplit(base).hostname]
-google = None
-if env("GOOGLE_ID") and env("GOOGLE_SECRET"):
-    google = OAuth(app).register(
-        "google",
-        client_id=env("GOOGLE_ID"),
-        client_secret=env("GOOGLE_SECRET"),
-        server_metadata_url="https://accounts.google.com/.well-known/openid-configuration",
-        client_kwargs={"scope": "openid email profile"},
-    )
-app.jinja_env.globals.update(**helpers, tehran_day=lambda:now().date().isoformat(), google=bool(google), bot=bool(env("BOT_TOKEN")))
+app.jinja_env.globals.update(**helpers, tehran_day=lambda:now().date().isoformat(), bot=bool(env("BOT_TOKEN")))
 
 
 def token():
@@ -81,10 +72,10 @@ def otp_check(u,scope):
     if not ok:raise ValueError('کد نادرست یا منقضی است.')
 
 
-def login(u,verified=False):
+def login(u,verified=False,via_google=False):
     uid=u['id']
     if not verified and prefs(uid)['otp']:
-        session.clear();session.update(csrf=token(),challenge=[uid,u['ver']])
+        session.clear();session.update(csrf=token(),challenge=[uid,u['ver']],google_second=via_google)
         otp_send(u,'second');return redirect('/second')
     sid=token();dev=request.user_agent.string[:140];now_s=int(time.time())
     with db() as c:
@@ -95,6 +86,8 @@ def login(u,verified=False):
     session.clear();session.permanent=True
     session.update(uid=uid,v=u['ver'],csrf=token(),sid=sid)
     audit(uid,'ورود' if known==marker else 'ورود از مرورگر جدید',dev)
+    if via_google:
+        studio.stat('ورود موفق گوگل');audit(uid,'ورود با گوگل')
     result=redirect('/')
     if known!=marker:
         result.set_cookie('tisaDevice',marker,max_age=7776000,httponly=True,secure=base.startswith('https:'),samesite='Lax')
@@ -112,7 +105,7 @@ def second():
     if request.method=='POST':
         try:otp_check(u,'second')
         except ValueError as e:flash(str(e));return redirect('/second')
-        return login(u,True)
+        return login(u,True,session.pop("google_second",False))
     return render_template('second.html')
 
 
@@ -354,7 +347,7 @@ def headers(r):
             r.set_data(gzip400(r.get_data()));r.headers['Content-Encoding']='gzip'
         r.add_etag();r.make_conditional(request)
     if request.endpoint in ('social311','media311') and r.status_code in (200,304):r.headers['Cache-Control']='public, max-age=86400';r.headers['Cross-Origin-Resource-Policy']='cross-origin'
-    if request.endpoint=='static' and r.status_code in (200,304) and request.args.get('v') in ('313','314','315','320','321','322','323','400','410','411','412','413','414') and request.path.endswith(('.js','.css')):
+    if request.endpoint=='static' and r.status_code in (200,304) and request.args.get('v') in ('313','314','315','320','321','322','323','400','410','411','412','413','414','420') and request.path.endswith(('.js','.css')):
         r.headers['Cache-Control']='public, max-age=31536000, immutable'
     if request.endpoint=='static' and r.status_code in (200,304) and request.path.endswith(('.woff2','.webp')):r.headers['Cache-Control']='public,max-age=604800'
     return r
@@ -362,6 +355,7 @@ def headers(r):
 
 @app.errorhandler(ValueError)
 def fail(e):
+    if request.endpoint in ('manage420','callback') and g.u:flash(str(e));return redirect('/settings')
     if request.endpoint=="pledges":flash(str(e));return redirect("/pledges")
     if ajax():
         return {"error": str(e)}, 422
@@ -397,7 +391,11 @@ def sendmail(email, code, mode="signup"):
     purpose = "بازیابی رمز عبور" if mode == "forgot" else "تأیید حساب کاربری"
     if mode=="security": purpose="تأیید هویت"
     msg["Subject"] = purpose + " | چک‌یار تیسا"
-    if mode=='device':
+    if mode=='identity':
+        msg.replace_header('Subject',code+' | چک‌یار تیسا')
+        msg.set_content(code+'؛ '+stamp()+' به وقت تهران. اگر شما نبودید، از نشانی همیشگی وارد بخش امنیت شوید و نشست‌ها را بررسی کنید.')
+        msg.add_alternative(render_template('identity_email.html',event=code,when=fa(stamp())),subtype='html')
+    elif mode=='device':
         from flask import has_request_context
         ua=request.user_agent.string.lower() if has_request_context() else ''
         device=next((name for tag,name in [('iphone','iPhone'),('ipad','iPad'),('android','Android'),('windows','Windows'),('macintosh','macOS'),('linux','Linux')] if tag in ua),'نامشخص')
@@ -599,53 +597,182 @@ def auth(mode):
     return redirect("/verify")
 
 
-@app.get("/google/start")
-def oauth():
-    if not google:
-        abort(404)
-    session["link"] = g.u["id"] if g.u else None
-    return google.authorize_redirect(base + "/google/callback")
+# Google OIDC: encrypted staged/live configuration, shared between workers.
+from cryptography.fernet import Fernet, InvalidToken
+import base64
+from functools import lru_cache
+vault420=Fernet(base64.urlsafe_b64encode(hmac.digest(secret,b'tisa/google/credentials/v1','sha256')))
+console420='/studio?view=google'
 
+def domain420():
+    return bool(re.fullmatch(r'https://(?:[a-zA-Z0-9-]+\.)+[A-Za-z]{2,63}',base))
 
-@app.get("/google/callback")
-def callback():
-    if not google:
-        abort(404)
+def config420(c,slot='live'):
+    row=c.execute('select * from oidc where slot=?',(slot,)).fetchone()
+    if row:
+        try:
+            payload=json.loads(vault420.decrypt(row['sealed']))
+            if payload[0]!=slot:raise InvalidToken()
+            return payload[1],payload[2],row['rev'],row['tested'],row['enabled']
+        except (InvalidToken,ValueError):return '','','locked',0,0
+    if slot=='live' and env('GOOGLE_ID') and env('GOOGLE_SECRET'):
+        a,b=env('GOOGLE_ID'),env('GOOGLE_SECRET')
+        return a,b,sign((a+':'+b).encode()),0,1
+    return '','','',0,0
+
+def save420(c,slot,a,b,tested=0,enabled=0):
+    blob=vault420.encrypt(json.dumps([slot,a,b]).encode())
+    c.execute('insert or replace into oidc values(?,?,?,?,?)',(slot,blob,token(),tested,enabled))
+
+def google_ready():
+    if not domain420() or showcase.active():return False
     try:
-        info = google.authorize_access_token()["userinfo"]
-        email = emailof(info["email"])
-        sub = info["sub"]
-        if info.get("email_verified") is not True or not sub:
-            raise Exception()
-    except Exception:
-        raise ValueError("تأیید ورود گوگل انجام نشد.")
-    with db() as c:
-        c.execute("begin immediate")
-        u = one(c, "select * from users where sub=?", sub)
-        link = session.pop("link", None)
-        if link:
-            if (
-                not g.u
-                or link != g.u["id"]
-                or email != g.u["email"]
-                or (u and u["id"] != link)
-            ):
-                raise ValueError("حساب گوگل باید متعلق به همین ایمیل باشد.")
-            c.execute("update users set sub=? where id=?", (sub, link))
-            return redirect("/settings")
-        if not u:
-            if one(c, "select id from users where email=?", email):
-                raise ValueError(
-                    "برای این ایمیل با رمز وارد شوید و از تنظیمات، گوگل را متصل کنید."
-                )
-            c.execute(
-                "insert into users(id,email,sub) values(?,?,?)", (ident(), email, sub)
-            )
-            u = one(c, "select * from users where sub=?", sub)
-            c.execute("insert into onboarding values(?)", (u["id"],))
-            studio.stat("عضویت گوگل");studio.track("member",u["id"])
-    return login(u)
+        with studio.conn() as c:return bool(config420(c)[4])
+    except sqlite3.Error:return False
 
+def admin420(c,login,f,post):
+    from werkzeug.security import check_password_hash
+    active=config420(c);draft=config420(c,'draft');t=int(time.time())
+    def back(msg):
+        session['google_note']=msg
+        return redirect(console420)
+    if post:
+        rate('google-admin:'+login,12,600)
+        op=f.get('op')
+        if not domain420():return back('ابتدا دامنه و HTTPS را در سرور تنظیم کنید.')
+        if f.get('rev')!=active[2]+':'+draft[2]:return back('تنظیمات تغییر کرده است. دوباره بررسی کنید.')
+        if op=='probe' and draft[0]:
+            c.commit()
+            return begin420(draft,'probe',session['studio'])
+        if op not in ('stage','publish','pause','discard'):abort(400)
+        row=c.execute("select pw from staff where role='admin' and login=?",(login,)).fetchone()
+        if not row or not check_password_hash(row[0],f.get('adminpw','')[:160]):return back('رمز مدیر درست نیست.')
+        if op=='stage':
+            a=f.get('client','').strip();b=f.get('secret','').strip()
+            if not re.fullmatch(r'[0-9]+-[a-zA-Z0-9_-]{5,160}\.apps\.googleusercontent\.com',a) or not re.fullmatch(r'[A-Za-z0-9_.~-]{16,256}',b):return back('قالب شناسه یا کلید درست نیست. مقادیر Web application را دوباره وارد کنید.')
+            save420(c,'draft',a,b);msg='پیش‌نویس ذخیره شد. اکنون با گوگل آزمایش کنید.'
+        elif op=='discard':
+            c.execute("delete from oidc where slot='draft'");msg='پیش‌نویس حذف شد.'
+        elif op=='publish':
+            if not draft[0] or not 0<=t-draft[3]<1800:return back('ابتدا آزمایش را با موفقیت انجام دهید. اعتبار نتیجه ۳۰ دقیقه است.')
+            save420(c,'live',draft[0],draft[1],draft[3],1)
+            c.execute("delete from oidc where slot='draft'");msg='ورود با گوگل فعال شد.'
+        else:
+            if not active[0]:return back('تنظیم فعالی وجود ندارد.')
+            save420(c,'live',active[0],active[1]);save420(c,'draft',active[0],active[1]);msg='ورود متوقف شد. برای فعال‌سازی دوباره، اتصال را آزمایش کنید.'
+        c.execute('insert into log values(?,?,?)',(t,login,'OAuth: '+op));return back(msg)
+    with db() as d:
+        total,linked,only=d.execute('select count(*),count(sub),count(case when sub is not null and pw is null then 1 end) from users').fetchone()
+    totals=dict(c.execute('select name,sum(n) from totals group by name'))
+    def mask(x):return x[:6]+'…'+x.split('.')[0][-4:] if x else '—'
+    return dict(valid=domain420(),url=base,active=bool(active[4]),aid=mask(active[0]),did=mask(draft[0]),draft=bool(draft[0]),locked='locked' in (active[2],draft[2]),rev=active[2]+':'+draft[2],passed=t-draft[3]<1800,when=studio.date(draft[3]) if draft[3] else '',note=session.pop('google_note',''),counts=[('حساب متصل',linked),('بدون رمز مستقل',only),('عضویت گوگل',totals.get('عضویت گوگل',0)),('عضویت ایمیلی',totals.get('تأیید ایمیل',0)),('ورود موفق گوگل',totals.get('ورود موفق گوگل',0)),('خطای اتصال',totals.get('خطای اتصال گوگل',0))],percent=round(100*linked/total,1) if total else 0)
+
+app.config['GOOGLE_ADMIN']=admin420
+
+@lru_cache(maxsize=4)
+def provider420(a,b,bucket):
+    return OAuth(app).register('google',client_id=a,client_secret=b,
+        authorize_url='https://accounts.google.com/o/oauth2/v2/auth',access_token_url='https://oauth2.googleapis.com/token',
+        jwks_uri='https://www.googleapis.com/oauth2/v3/certs',issuer='https://accounts.google.com',id_token_signing_alg_values_supported=['RS256'],
+        client_kwargs={'scope':'openid email','code_challenge_method':'S256','default_timeout':8,'token_endpoint_auth_method':'client_secret_post'})
+
+def provider(cfg):return provider420(cfg[0],cfg[1],int(time.time())//3600)
+
+def stop420(kind,msg):
+    if kind=='probe':session['google_note']=msg;return redirect(console420)
+    flash(msg);return redirect('/settings#google' if g.u else '/login')
+
+def begin420(cfg,kind,owner=''):
+    if not domain420() or not cfg[0] or (kind!='probe' and not cfg[4]):return stop420(kind,'ورود با گوگل در دسترس نیست.')
+    for k in list(session):
+        if k.startswith('_state_google_'):session.pop(k)
+    state=token();session['gflow']=[kind,owner,cfg[2],state,int(time.time())]
+    try:return provider(cfg).authorize_redirect(base+'/google/callback',state=state,prompt='select_account')
+    except Exception:
+        session.pop('gflow',None);return stop420(kind,'شروع ارتباط ممکن نشد. اتصال و تنظیمات گوگل را بررسی کنید.')
+
+@app.get('/google/start')
+def oauth():
+    if g.u:return redirect('/settings#google')
+    rate('google-start:'+studio.ip(),30,300)
+    with studio.conn() as c:cfg=config420(c)
+    return begin420(cfg,'login')
+
+def notice420(u,msg):
+    audit(u['id'],msg)
+    try:sendmail(u['email'],msg,'identity')
+    except Exception:audit(u['id'],'ارسال هشدار امنیتی ناموفق بود')
+
+@app.post('/google/manage')
+def manage420():
+    f=request.form;u=g.u;op=f.get('google_op');uid=u['id']
+    if op not in ('link','unlink','create'):abort(400)
+    rate('manage-google:'+uid,8,600)
+    if op=='link':
+        if u['sub'] or not u['pw']:abort(409)
+        if not checkpw(u['pw'],f.get('proof','')):raise ValueError('رمز فعلی تیسا درست نیست.')
+        if prefs(uid)['otp']:otp_check(u,'confirm')
+        with studio.conn() as c:cfg=config420(c)
+        return begin420(cfg,'link',session['sid'])
+    if not u['sub']:abort(409)
+    if op=='create':
+        if u['pw']:abort(409)
+        pw=password(f);otp_check(u,'confirm');msg='رمز مستقل برای حساب شما ساخته شد'
+    else:
+        if not u['pw'] or not checkpw(u['pw'],f.get('proof','')):raise ValueError('برای قطع اتصال، رمز فعلی معتبر لازم است.')
+        if prefs(uid)['otp']:otp_check(u,'confirm')
+        msg='اتصال حساب گوگل قطع شد'
+    with db() as d:
+        field='pw=?' if op=='create' else 'sub=null'
+        args=([pw] if op=='create' else [])+[uid,u['ver'],u['sub']]
+        if not d.execute('update users set '+field+',ver=ver+1,pair=null where id=? and ver=? and sub=?',args).rowcount:abort(409)
+        d.execute('delete from codes where email=?',(u['email'],));d.execute('delete from sessions where uid=?',(uid,))
+    notice420(u,msg);session.clear();flash(msg+'؛ دوباره وارد شوید.');return redirect('/login')
+
+@app.get('/google/callback')
+def callback():
+    flow=session.pop('gflow',None)
+    if not flow:return stop420('login','درخواست ورود پیدا نشد. از همین مرورگر دوباره اقدام کنید.')
+    kind,owner,rev,state,t=flow
+    if request.args.get('state')!=state or not 0<=time.time()-t<300 or quota('gstate:'+state,1,330):return stop420(kind,'مهلت یا اعتبار درخواست پایان یافته است.')
+    if kind=='link' and (not g.u or session.get('sid')!=owner):abort(403)
+    if kind=='login' and g.u:abort(409)
+    slot='draft' if kind=='probe' else 'live'
+    with studio.conn() as c:cfg=config420(c,slot)
+    if cfg[2]!=rev or not domain420():return stop420(kind,'تنظیمات تغییر کرده است. دوباره تلاش کنید.')
+    if request.args.get('error')=='access_denied':return stop420(kind,'انتخاب حساب گوگل لغو شد.')
+    try:
+        if not request.args.get('code'):raise ValueError()
+        info=provider(cfg).authorize_access_token()['userinfo']
+        email=emailof(info['email']);sub=info['sub']
+        if info.get('email_verified') is not True or not isinstance(sub,str) or not 0<len(sub)<=255:raise ValueError()
+    except Exception as exc:
+        if kind!='probe':studio.stat('خطای اتصال گوگل')
+        return stop420(kind,'شناسه یا کلید گوگل پذیرفته نشد.' if kind=='probe' and getattr(exc,'error','')=='invalid_client' else 'تأیید گوگل انجام نشد. دوباره تلاش کنید یا با ایمیل وارد شوید.')
+    with studio.conn() as c:
+        if config420(c,slot)[2]!=rev:abort(409)
+        if kind=='probe':
+            if session.get('studio')!=owner or not c.execute("select 1 from sessions join staff using(login) where id=? and expires>? and role='admin'",(studio.sign(owner),studio.utc())).fetchone():abort(403)
+            if not c.execute("update oidc set tested=? where slot='draft' and rev=?",(studio.utc(),rev)).rowcount:abort(409)
+            return stop420(kind,'آزمایش واقعی موفق بود؛ حساب کاربری ساخته نشد. برای انتشار، فعال‌سازی را تأیید کنید.')
+    created=False
+    with db() as c:
+        c.execute('begin immediate');u=one(c,'select * from users where sub=?',sub)
+        if kind=='link':
+            if u or email!=g.u['email']:raise ValueError('حساب گوگل باید آزاد و متعلق به همین ایمیل باشد.')
+            if not c.execute('update users set sub=? where id=? and ver=? and sub is null and exists(select 1 from sessions where uid=users.id and sid=? and ver=users.ver)',(sub,g.u['id'],g.u['ver'],owner)).rowcount:abort(409)
+        elif not u:
+            if one(c,'select id from users where email=?',email):raise ValueError('این ایمیل حساب دارد. ابتدا با رمز وارد شوید و در تنظیمات، گوگل را متصل کنید.')
+            c.execute('insert into users(id,email,sub) values(?,?,?)',(ident(),email,sub))
+            u=one(c,'select * from users where sub=?',sub);c.execute('insert into onboarding values(?)',(u['id'],));created=True
+        elif email!=u['email']:raise ValueError('ایمیل گوگل با ایمیل ثبت‌شده متفاوت است. از روش ورود دیگر استفاده کنید.')
+    if kind=='link':
+        notice420(g.u,'حساب گوگل متصل شد');flash('حساب گوگل متصل شد.');return redirect('/settings#google')
+    if created:
+        audit(u['id'],'حساب گوگل متصل شد');studio.stat('عضویت گوگل');studio.track('member',u['id'])
+    return login(u,via_google=True)
+
+app.jinja_env.globals['google_ready']=google_ready
 
 @app.post("/logout")
 def logout():
@@ -956,7 +1083,9 @@ def settings():
     if g.u["chat"] or not g.u["pair"] or g.u["expiry"] <= time.time() or digest(code.encode()) != g.u["pair"]:
         code = ""
     with db() as c:events=c.execute('select * from events where uid=? order by rowid desc limit 10',(uid,)).fetchall()
-    return render_template("settings.html",events=events, files=files, zip_enabled=zip_enabled(uid), page="settings", handle=bot_name(), code=code, daily=daily_pref(uid))
+    with db() as c:
+        times={r['action']:r['ts'] for r in c.execute("select action,ts from events where uid=? and action in ('ورود با گوگل','حساب گوگل متصل شد') order by rowid",(uid,))}
+    return render_template("settings.html",times=times,otp_on=prefs(uid)['otp'],events=events, files=files, zip_enabled=zip_enabled(uid), page="settings", handle=bot_name(), code=code, daily=daily_pref(uid))
 
 
 @app.post('/daily')
