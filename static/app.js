@@ -621,7 +621,7 @@ initParts30();
  const mail=$('.again35');
  if(mail){
    const end=Date.now()+Number(mail.dataset.wait)*1000,b=$('button',mail);
-   function tick(){const left=Math.max(0,Math.ceil((end-Date.now())/1000));b.disabled=left>0;b.textContent=left?'ارسال مجدد • '+fa35(String(Math.floor(left/60)).padStart(2,'0')+':'+String(left%60).padStart(2,'0')):'ارسال مجدد کد';if(left)setTimeout(tick,500)}
+   function tick(){const left=Math.max(0,Math.ceil((end-Date.now())/1000));const box=mail.querySelector('.repeat414');if(box)box.hidden=left>0;b.disabled=left>0;b.textContent=left?'ارسال مجدد • '+fa35(String(Math.floor(left/60)).padStart(2,'0')+':'+String(left%60).padStart(2,'0')):'ارسال مجدد کد';if(left)setTimeout(tick,500)}
    tick();return;
  }
  if(!$('.sel35'))return;
@@ -690,3 +690,15 @@ if(mount312){
   e.preventDefault();issuePDF313(a,url.href,{},url.searchParams.has('download'),[a]);
  });
 }
+;document.querySelectorAll('.guard414').forEach(box=>{
+ const btn=box.querySelector('.renew414'),form=btn.form,field=form.elements.captcha,status=box.querySelector('small');
+ field.addEventListener('input',()=>{field.value=field.value.replace(/[^0-9۰-۹٠-٩]/g,'')});
+ btn.addEventListener('click',async()=>{
+  btn.disabled=true;status.textContent='در حال دریافت تصویر…';
+  try{
+   const res=await fetch('/auth/challenge',{method:'POST',headers:{Accept:'application/json'},body:new URLSearchParams({csrf:form.elements.csrf.value,mode:box.dataset.mode})});
+   if(!res.ok)throw Error(res.status===429?'درخواست زیاد است. کمی صبر کنید.':'تصویر دریافت نشد. صفحه را تازه کنید.');
+   const data=await res.json();form.elements.ticket.value=data.ticket;box.querySelector('img').src=data.picture;field.value='';status.textContent='تصویر تازه شد.';field.focus();
+  }catch(e){status.textContent=e.message||'اتصال را بررسی کنید.'}finally{btn.disabled=false}
+ });
+});

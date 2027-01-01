@@ -262,10 +262,10 @@ def before():
     if 'uid' in session and not check_session():
         session.clear()
         return redirect("/login")
-    if not g.u and request.endpoint not in ["auth", "oauth", "callback","credential","second"]:
+    if not g.u and request.endpoint not in ["auth", "oauth", "callback","credential","second","cap_refresh"]:
         return redirect("/login")
     if request.method == "POST":
-        if request.endpoint in ('auth','second','credential'):
+        if request.endpoint in ('auth','second','credential','cap_refresh'):
             request.max_content_length=128*1024
         elif request.path != "/restore":
             request.max_content_length = 74 * 1024**2 if request.endpoint in ("edit","swap","batch") else 13 * 1024**2
@@ -316,6 +316,8 @@ def headers(r):
             "Content-Security-Policy": "default-src 'self'; img-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; object-src 'none'",
         }
     )
+    if request.endpoint=='auth':
+        r.headers['Content-Security-Policy']=r.headers['Content-Security-Policy'].replace('blob:;', 'blob: data:;')
     if base.startswith('https://') and not re.fullmatch(r'[0-9.:]+',urlsplit(base).hostname or ''):
         r.headers['Strict-Transport-Security']='max-age=2592000'
     if request.endpoint == 'static' and r.status_code in (200,304):
@@ -352,7 +354,7 @@ def headers(r):
             r.set_data(gzip400(r.get_data()));r.headers['Content-Encoding']='gzip'
         r.add_etag();r.make_conditional(request)
     if request.endpoint in ('social311','media311') and r.status_code in (200,304):r.headers['Cache-Control']='public, max-age=86400';r.headers['Cross-Origin-Resource-Policy']='cross-origin'
-    if request.endpoint=='static' and r.status_code in (200,304) and request.args.get('v') in ('313','314','315','320','321','322','323','400','410','411','412') and request.path.endswith(('.js','.css')):
+    if request.endpoint=='static' and r.status_code in (200,304) and request.args.get('v') in ('313','314','315','320','321','322','323','400','410','411','412','413','414') and request.path.endswith(('.js','.css')):
         r.headers['Cache-Control']='public, max-age=31536000, immutable'
     if request.endpoint=='static' and r.status_code in (200,304) and request.path.endswith(('.woff2','.webp')):r.headers['Cache-Control']='public,max-age=604800'
     return r
@@ -444,6 +446,55 @@ def existing_account():
     return redirect('/login')
 
 
+# Local challenge, bound to the CSRF session and exact form. No answer in cookies.
+def cap_png(digits):
+    from PIL import ImageDraw,ImageFont
+    import base64,math
+    rand=secrets.SystemRandom();im=Image.new('RGB',(300,96),'#f6f3ec');d=ImageDraw.Draw(im)
+    for _ in range(7):
+        y=rand.randrange(96);wave=rand.uniform(18,55)
+        d.line([(x,y+14*math.sin(x/wave)) for x in range(300)],fill=rand.choice(['#ddd2bb','#d3d8df','#e3d7bf']),width=2)
+    for i,n in enumerate(digits):
+        layer=Image.new('RGBA',(90,90));p=ImageDraw.Draw(layer)
+        font=ImageFont.truetype(str(root/'static/Vazirmatn-Bold.ttf'),rand.randint(61,69))
+        p.text((45,45),n,font=font,anchor='mm',fill=rand.choice(['#20252e','#604418','#173d43']))
+        layer=layer.rotate(rand.randint(-16,16),resample=Image.Resampling.BICUBIC)
+        im.paste(layer,(i*54-3+rand.randint(-4,4),rand.randint(3,10)),layer)
+    d.line([(x,rand.uniform(-1,1)+49+15*math.sin(x/44)) for x in range(300)],fill='#aa8b55',width=2)
+    buf=io.BytesIO();im.save(buf,'PNG');return 'data:image/png;base64,'+base64.b64encode(buf.getvalue()).decode()
+
+def cap_key(mode,nonce):
+    return sign(f"captcha-v1:{session['csrf']}:{mode}:{nonce}".encode())
+
+def cap_issue(mode):
+    rate('cap-image:'+request.headers.get('X-Real-IP',request.remote_addr or ''),40,300)
+    nonce=str(int(time.time()))+'-'+secrets.token_hex(16)
+    answer=f'{secrets.randbelow(100000):05d}'
+    proof=sign((cap_key(mode,nonce)+':'+answer).encode())
+    packet=nonce+'.'+proof
+    return dict(ticket=packet+'.'+cap_key(mode,packet),picture=cap_png(answer))
+
+app.jinja_env.globals['cap_issue']=cap_issue
+
+@app.post('/auth/challenge')
+def cap_refresh():
+    mode=request.form.get('mode')
+    if mode not in ('login','signup','forgot') or g.u:abort(400)
+    return jsonify(cap_issue(mode))
+
+def cap_error(mode,f):
+    ticket=f.get('ticket','')
+    invalid='کد امنیتی معتبر نیست. کد تصویر جدید را وارد کنید.'
+    if not re.fullmatch(r'[0-9]{10}-[a-f0-9]{32}\.[a-f0-9]{64}\.[a-f0-9]{64}',ticket):return invalid
+    nonce,proof,mac=ticket.split('.')
+    if not hmac.compare_digest(mac,cap_key(mode,nonce+'.'+proof)):return invalid
+    if not 0<=int(time.time())-int(nonce[:10])<300:return 'زمان کد تمام شد. کد تصویر جدید را بنویسید.'
+    if quota('cap-used:'+mac,1,310):return invalid
+    answer=norm(f.get('captcha',''))
+    if not re.fullmatch('[0-9]{5}',answer) or not hmac.compare_digest(proof,sign((cap_key(mode,nonce)+':'+answer).encode())):
+        return 'کد امنیتی درست نبود. کد تصویر جدید را وارد کنید.'
+
+
 @app.route("/<any(login,signup,forgot,verify):mode>", methods=["GET", "POST"])
 def auth(mode):
     if mode not in ["login", "signup", "forgot", "verify"]:
@@ -457,6 +508,11 @@ def auth(mode):
         return render_template("auth.html", mode=mode, wait=max(0, session.get('mail_until',0)-int(time.time())))
     f = request.form
     rate("ip" + request.headers.get("X-Real-IP", request.remote_addr or ""), 40, 600)
+    if mode!='verify':
+        error=cap_error(mode,f)
+        if error:
+            flash(error)
+            return render_template('auth.html',mode=mode,old_email=f.get('email','')[:254],wait=0)
     if mode == "verify":
         email, purpose = session["pending"]
         # Compute the password hash outside the write transaction, only for a matching code.
