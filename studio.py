@@ -73,6 +73,7 @@ def init():
   create trigger if not exists render_insert after insert on pages begin update render_version set v=v+1; end;
   create trigger if not exists render_update after update on pages begin update render_version set v=v+1; end;
   create trigger if not exists render_delete after delete on pages begin update render_version set v=v+1; end;
+  create table if not exists mail421(slot text primary key,rev text,cipher blob,sent integer,tries integer,proof text);
   create table if not exists oidc(slot text primary key,sealed blob,rev text,tested integer,enabled integer);
   create table if not exists staff(login text primary key,pw text,key blob,role text,last integer);
   create table if not exists sessions(id text primary key,login text,expires integer);
@@ -754,6 +755,10 @@ def console(limit):
                 "select 1 from sessions where id=? and expires>?", (sid, utc())
             ).fetchone():
                 abort(403)
+        if view=='mail':
+            if not admin or k:abort(403)
+            mail_panel=current_app.config['MAIL_ADMIN'](c,login,f,post)
+            if post:return mail_panel
         if view=='google':
             if not admin or k:abort(403)
             oauth_panel=current_app.config['GOOGLE_ADMIN'](c,login,f,post)

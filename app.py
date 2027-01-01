@@ -91,9 +91,9 @@ def login(u,verified=False,via_google=False):
     result=redirect('/')
     if known!=marker:
         result.set_cookie('tisaDevice',marker,max_age=7776000,httponly=True,secure=base.startswith('https:'),samesite='Lax')
-        if env('SMTP_HOST'):
-            try:sendmail(u['email'],stamp(),'device')
-            except Exception:audit(uid,'ارسال هشدار ورود ناموفق بود')
+        try:
+            if env('SMTP_HOST') or mailing.active()['host']:sendmail(u['email'],stamp(),'device')
+        except Exception:audit(uid,'ارسال هشدار ورود ناموفق بود')
     return result
 
 
@@ -387,7 +387,7 @@ def rate(key,n,period):
 def sendmail(email, code, mode="signup"):
     msg = EmailMessage()
     msg["To"] = email
-    msg["From"] = os.environ["SMTP_FROM"]
+
     purpose = "بازیابی رمز عبور" if mode == "forgot" else "تأیید حساب کاربری"
     if mode=="security": purpose="تأیید هویت"
     msg["Subject"] = purpose + " | چک‌یار تیسا"
@@ -408,18 +408,7 @@ def sendmail(email, code, mode="signup"):
         expiry="۵" if mode=="security" else "۱۰"
         msg.set_content(f"چک‌یار تیسا • {purpose}\nکد یک‌بارمصرف: {code}\nاعتبار: {expiry} دقیقه. کد را در اختیار کسی نگذارید. اگر درخواست نداده‌اید، پیام را نادیده بگیرید.")
         msg.add_alternative(render_template('security_email.html', purpose=purpose, code=code,expiry=expiry), subtype='html')
-    port = int(env("SMTP_PORT", "587"))
-    ctx = ssl.create_default_context()
-    with (
-        smtplib.SMTP_SSL(env("SMTP_HOST"), port, timeout=15, context=ctx)
-        if port == 465
-        else smtplib.SMTP(env("SMTP_HOST"), port, timeout=15)
-    ) as s:
-        if port != 465:
-            s.starttls(context=ctx)
-        if env("SMTP_USER"):
-            s.login(env("SMTP_USER"), os.environ["SMTP_PASS"])
-        s.send_message(msg)
+    mailing.deliver(msg)
 
 
 def password(f):
@@ -540,6 +529,7 @@ def auth(mode):
                     valid = c.execute("select changes()").fetchone()[0]
                     if valid and purpose == "signup":
                         c.execute("insert into onboarding values(?)", (new_id,))
+                        mailing.enqueue(c,new_id,"email")
                     c.execute("delete from codes where email=?", (email,))
                 else:
                     c.execute(
@@ -764,7 +754,7 @@ def callback():
         elif not u:
             if one(c,'select id from users where email=?',email):raise ValueError('این ایمیل حساب دارد. ابتدا با رمز وارد شوید و در تنظیمات، گوگل را متصل کنید.')
             c.execute('insert into users(id,email,sub) values(?,?,?)',(ident(),email,sub))
-            u=one(c,'select * from users where sub=?',sub);c.execute('insert into onboarding values(?)',(u['id'],));created=True
+            u=one(c,'select * from users where sub=?',sub);c.execute('insert into onboarding values(?)',(u['id'],));mailing.enqueue(c,u['id'],'google');created=True
         elif email!=u['email']:raise ValueError('ایمیل گوگل با ایمیل ثبت‌شده متفاوت است. از روش ورود دیگر استفاده کنید.')
     if kind=='link':
         notice420(g.u,'حساب گوگل متصل شد');flash('حساب گوگل متصل شد.');return redirect('/settings#google')
@@ -1450,7 +1440,8 @@ def renew(cid):
     extend_due(uid,cid,request.form)
     audit(uid,'تمدید سررسید',cid);return dict(id=cid,msg='موعد جدید ثبت شد.')
 
-import studio,functools,brotli
+import studio,functools,brotli,mailing
+app.config['MAIL_ADMIN']=lambda *args:mailing.admin(*args,rate,emailof)
 @functools.lru_cache(96)
 def gzip400(body):
     import gzip

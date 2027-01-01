@@ -108,7 +108,7 @@ def db(uid=None):
     c.create_function("norm", 1, norm)
     try:
         version = c.execute("pragma user_version").fetchone()[0]
-        if version in (26,27,28,29):
+        if version in (26,27,28,29,30):
             pass
         elif version == (25 if uid is None else 23):
             pass
@@ -145,7 +145,7 @@ def db(uid=None):
                     update lookup set value={text('new.')} where cid=new.id; end;
                 insert or ignore into lookup select id,{text('')} from checks;
                 pragma user_version=23; commit;""")
-        if version not in (26,27,28,29):
+        if version not in (26,27,28,29,30):
             if uid is None:
                 c.executescript("""begin immediate;
                 create table if not exists sessions(sid text primary key,uid text,dev text,seen int,ver int);
@@ -180,7 +180,7 @@ def db(uid=None):
             create table if not exists follow(cid text primary key references checks(id) on delete cascade,due text,at integer,n integer,muted integer);
             create trigger if not exists reset_follow after update of due,status on checks when new.due!=old.due or new.status!=old.status begin delete from follow where cid=old.id;end;
             commit;""")
-        if version not in (27,28,29):
+        if version not in (27,28,29,30):
             indexes = ("""
             create index if not exists checks_summary on checks(kind,status,amount);
             create index if not exists due_reverse on checks(due desc);
@@ -194,6 +194,8 @@ def db(uid=None):
             create index if not exists code_expiry on codes(expires);
             """)
             c.executescript('begin immediate;'+indexes+'pragma user_version=27; commit;')
+        if not uid and version!=30:
+            c.executescript('begin immediate;create table if not exists greetings(uid text primary key references users(id) on delete cascade,method text,tries integer,due integer);create index if not exists greeting_due on greetings(due);pragma user_version=30;commit;')
         if uid and version not in (28,29):
             c.execute('begin immediate')
             if not any(x[1]=='bank' for x in c.execute('pragma table_info(checks)')):

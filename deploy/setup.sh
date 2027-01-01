@@ -86,7 +86,7 @@ echo '[2/6] Preparing application and Python environment'
 id tisa >/dev/null 2>&1 || useradd -r -d "$data" -s /usr/sbin/nologin -U tisa
 install -d -m 700 -o tisa -g tisa "$data"
 install -d -m 755 "$appdir"
-cp -r core.py app.py worker.py restore_cli.py studio.py showcase.py content.py academy.py growth.py smart.py monitor.py requirements.txt templates static deploy/preflight.py "$appdir/"
+cp -r core.py app.py worker.py restore_cli.py studio.py showcase.py content.py academy.py growth.py smart.py mailing.py monitor.py requirements.txt templates static deploy/preflight.py "$appdir/"
 python3 -m venv "$appdir/venv"
 py=$appdir/venv/bin/python
 "$py" -m pip install --disable-pip-version-check --retries 4 --timeout 60 -q -r requirements.txt

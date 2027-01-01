@@ -118,7 +118,7 @@ def sample():
     try:
         start=time.monotonic()
         with closing(http.client.HTTPConnection('127.0.0.1',8724,timeout=6)) as conn:
-            conn.request('GET','/login',headers={'Host':host or 'localhost','X-Forwarded-Proto':urlsplit(env('BASE_URL','')).scheme or 'http','User-Agent':'TisaMonitor/4.2.0','DNT':'1'})
+            conn.request('GET','/login',headers={'Host':host or 'localhost','X-Forwarded-Proto':urlsplit(env('BASE_URL','')).scheme or 'http','User-Agent':'TisaMonitor/4.2.1','DNT':'1'})
             r=conn.getresponse();body=r.read(512000)
             if r.status!=200:fault=f'کد پاسخ HTTP {r.status}'
             elif 'ورود به حساب'.encode() not in body:fault='محتوای صفحهٔ ورود شناخته نشد'
@@ -154,19 +154,18 @@ def dashboard():
     return d
 
 def notify(items):
-    dst=env('MONITOR_EMAIL') or env('SMTP_FROM');last=load('last')
+    import mailing
+    cfg=mailing.active();dst=env('MONITOR_EMAIL') or cfg['from'];last=load('last')
     if not dst or not items or time.time()-last.get('at',0)<21600:return
-    msg=EmailMessage();msg['To']=dst;msg['From']=env('SMTP_FROM');msg['Subject']='هشدار پایش چک‌یار تیسا';msg.set_content(stamp()+'\n'+'\n'.join(items)+'\nنتیجهٔ بررسی داخلی سرور است. در مدیریت، بخش پایش را بررسی کنید.')
+    msg=EmailMessage();msg['To']=dst;msg['Subject']='هشدار پایش چک‌یار تیسا';msg.set_content(stamp()+'\n'+'\n'.join(items)+'\nنتیجهٔ بررسی داخلی سرور است. در مدیریت، بخش پایش را بررسی کنید.')
     alerts=''.join('<li>'+html.escape(i)+'</li>' for i in items)
     msg.add_alternative(f"""<div dir="rtl" lang="fa" style="font:15px/2 Tahoma,sans-serif;background:#f3f4f6;padding:20px"><div style="margin:auto;max-width:520px;background:white;border-radius:16px;overflow:hidden"><div style="background:#202124;color:#f2cc77;padding:16px 24px">چک‌یار تیسا  |  پایش سرور</div><div style="padding:18px 24px"><small>{stamp()} • تهران</small><h3>نیاز به بررسی مدیر</h3><ul>{alerts}</ul><p>این گزارش از داخل سرور تهیه شده و به‌تنهایی نشان‌دهندهٔ قطعی عمومی سایت نیست. از پنل مدیریت، بخش پایش را بررسی کنید.</p></div></div></div>""",subtype='html')
-    ctx=ssl.create_default_context();port=int(env('SMTP_PORT','587'))
-    with (smtplib.SMTP_SSL(env('SMTP_HOST'),port,timeout=15,context=ctx) if port==465 else smtplib.SMTP(env('SMTP_HOST'),port,timeout=15)) as server:
-        if port!=465:server.starttls(context=ctx)
-        if env('SMTP_USER'):server.login(env('SMTP_USER'),env('SMTP_PASS'))
-        server.send_message(msg)
+    mailing.deliver(msg,cfg)
     write('last',dict(at=time.time()))
 
 def loop():
+    import threading,mailing
+    threading.Thread(target=mailing.loop,daemon=True).start()
     next_storage=next_audit=0;begin=time.time()
     while True:
         try:

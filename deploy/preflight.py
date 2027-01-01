@@ -43,11 +43,11 @@ def smoke():
         assert b'trialbar' not in client.get('/',base_url=os.environ['BASE_URL']).data
         assert 'noindex' in client.get('/studio',base_url=os.environ['BASE_URL']).headers['X-Robots-Tag']
         import monitor,smart,subprocess
-        for name in ('pledges','monitor','hub','google_account','google_admin','identity_email','exchanges','swap','renew'):
+        for name in ('pledges','monitor','hub','google_account','google_admin','mail_admin','welcome','identity_email','exchanges','swap','renew'):
             app.app.jinja_env.get_template(name+'.html')
         routes={r.rule for r in app.app.url_map.iter_rules()}
         assert {'/google/start','/google/manage','/google/callback','/exchanges','/check/<cid>/renew','/check/<cid>/swap'}<=routes
-        assert 'v=420' in (core.root/'templates/base.html').read_text()
+        assert 'v=421' in (core.root/'templates/base.html').read_text()
         print('SQLite, WebP, restore, PDF, exchange routes and login OK')
 
 if __name__=='__main__':
